@@ -1,0 +1,274 @@
+name: Build PawDL APK
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "*.md"
+      - "docs/**"
+      - "README.md"
+      - ".gitignore"
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Optional release tag (e.g. v0.1.0-pre.1). Defaults to v0.1.0-pre.<run_number>."
+        required: false
+        type: string
+        default: ""
+      release_notes:
+        description: "Optional release notes appended to the GitHub Release body."
+        required: false
+        type: string
+        default: ""
+      prerelease:
+        description: "Mark GitHub Release as pre-release."
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  KEYSTORE_REL_PATH: signing/pawdl-static.jks
+  KEYSTORE_PASSWORD: pawdl1234
+  KEY_ALIAS: pawdl
+  KEY_PASSWORD: pawdl1234
+
+jobs:
+  build-release:
+    name: Build & Release Split APKs
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Resolve release metadata
+        id: meta
+        env:
+          INPUT_VERSION_TAG: ${{ inputs.version_tag }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "${INPUT_VERSION_TAG// /}" ]; then
+            VERSION_TAG="$INPUT_VERSION_TAG"
+          else
+            VERSION_TAG="v0.1.0-pre.${RUN_NUMBER}"
+          fi
+          SHORT_SHA="$(printf '%s' "$COMMIT_SHA" | cut -c1-7)"
+          {
+            echo "version_tag=${VERSION_TAG}"
+            echo "short_sha=${SHORT_SHA}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Resolved VERSION_TAG=${VERSION_TAG} (commit ${SHORT_SHA})"
+
+      - name: Verify Gradle wrapper
+        run: |
+          set -euo pipefail
+          if [ ! -f "./gradlew" ]; then
+            echo "::error::Missing ./gradlew at repository root. Run 'gradle wrapper' locally and commit the wrapper files."
+            exit 1
+          fi
+          chmod +x ./gradlew
+          if [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "::error::Missing gradle/wrapper/gradle-wrapper.jar. Generate it locally with 'gradle wrapper --gradle-version <version>', verify .gitignore does not ignore '*.jar' under gradle/wrapper/, and commit it."
+            exit 1
+          fi
+
+      - name: Ensure static keystore exists
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ -f "$KEYSTORE_REL_PATH" ]; then
+            echo "Using existing static keystore: $KEYSTORE_REL_PATH"
+            exit 0
+          fi
+
+          echo "Static keystore missing at $KEYSTORE_REL_PATH — generating once for consistent v1-v3 updates..."
+          mkdir -p "$(dirname "$KEYSTORE_REL_PATH")"
+          keytool -genkeypair -v \
+            -keystore "$KEYSTORE_REL_PATH" \
+            -alias "$KEY_ALIAS" \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass "$KEYSTORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+            -dname "CN=PawDL, OU=Pawjects, O=Pawjects, L=Kolkata, ST=WB, C=IN"
+
+          if [ "$REF_TYPE" != "branch" ]; then
+            echo "::warning::Generated $KEYSTORE_REL_PATH on a non-branch ref (${REF_TYPE}). Commit signing/pawdl-static.jks manually to main so future builds keep the same signature."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$KEYSTORE_REL_PATH"
+          if git diff --cached --quiet; then
+            echo "::warning::${KEYSTORE_REL_PATH} was not staged (check .gitignore for '!signing/pawdl-static.jks'). Commit it manually so future builds keep the same signature."
+            exit 1
+          fi
+          git commit -m "chore: add static dummy signing keystore [skip ci]"
+          if ! git push origin "HEAD:${REF_NAME}"; then
+            echo "::warning::Failed to push ${KEYSTORE_REL_PATH} to ${REF_NAME} (check branch protection rules). Commit signing/pawdl-static.jks manually so future builds keep the same signature and avoid INSTALL_FAILED_UPDATE_INCOMPATIBLE."
+            exit 1
+          fi
+          echo "Committed and pushed $KEYSTORE_REL_PATH to $REF_NAME."
+
+      - name: Build split release APKs
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/${{ env.KEYSTORE_REL_PATH }}
+          KEYSTORE_PASSWORD: ${{ env.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ env.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ env.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Rename split APKs into dist/
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/release"
+          if [ ! -d "$APK_DIR" ]; then
+            echo "::error::Release APK directory not found: $APK_DIR"
+            exit 1
+          fi
+
+          ARM64_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*arm64-v8a*.apk" | head -n 1 || true)"
+          ARMV7_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*armeabi-v7a*.apk" | head -n 1 || true)"
+
+          if [ -z "$ARM64_SRC" ] || [ -z "$ARMV7_SRC" ]; then
+            echo "::error::Expected both arm64-v8a and armeabi-v7a split APKs under $APK_DIR."
+            ls -la "$APK_DIR"
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$ARM64_SRC" "dist/PawDL-${VERSION_TAG}-arm64-v8a.apk"
+          cp "$ARMV7_SRC" "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk"
+          ls -lh dist/
+
+      - name: Verify APK v1/v2/v3 signatures with apksigner
+        id: verify
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT/build-tools" ]; then
+            echo "::error::Android SDK build-tools directory not found (ANDROID_HOME/ANDROID_SDK_ROOT unset)."
+            exit 1
+          fi
+
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK_ROOT/build-tools."
+            exit 1
+          fi
+          echo "Using apksigner: $APKSIGNER"
+
+          FIRST_SHA256=""
+          for APK in \
+            "dist/PawDL-${VERSION_TAG}-arm64-v8a.apk" \
+            "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk"; do
+            echo "=== Verifying $APK ==="
+            OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+            echo "$OUTPUT"
+
+            for SCHEME in \
+              "Verified using v1 scheme (JAR signing): true" \
+              "Verified using v2 scheme (APK Signature Scheme v2): true" \
+              "Verified using v3 scheme (APK Signature Scheme v3): true"; do
+              if ! printf '%s\n' "$OUTPUT" | grep -Fq "$SCHEME"; then
+                echo "::error::Signature verification failed for $APK — missing: $SCHEME"
+                exit 1
+              fi
+            done
+
+            SHA256="$(printf '%s\n' "$OUTPUT" | awk '/certificate SHA-256 digest:/ {print $NF; exit}')"
+            if [ -z "$SHA256" ]; then
+              echo "::error::Could not extract SHA-256 certificate digest from apksigner output for $APK."
+              exit 1
+            fi
+            if [ -z "$FIRST_SHA256" ]; then
+              FIRST_SHA256="$SHA256"
+            elif [ "$FIRST_SHA256" != "$SHA256" ]; then
+              echo "::error::Certificate SHA-256 mismatch between split APKs: $FIRST_SHA256 vs $SHA256"
+              exit 1
+            fi
+          done
+
+          echo "Verified certificate SHA-256 digest: $FIRST_SHA256"
+          echo "cert_sha256=${FIRST_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA256SUMS.txt
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            sha256sum \
+              "PawDL-${VERSION_TAG}-arm64-v8a.apk" \
+              "PawDL-${VERSION_TAG}-armeabi-v7a.apk" \
+              > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: PawDL-${{ steps.meta.outputs.version_tag }}-apks
+          path: dist/*
+          retention-days: 14
+
+      - name: Prepare GitHub Release body
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          {
+            echo "- **Package ID:** \`meow.pawdl.pawjects\`"
+            echo "- **Build variants:** \`arm64-v8a\` (recommended), \`armeabi-v7a\` (legacy 32-bit)"
+            echo "- **Signing cert SHA-256:** \`${CERT_SHA256}\`"
+            echo "- **Commit:** \`${SHORT_SHA}\`"
+            echo "- **Checksums:** See attached \`SHA256SUMS.txt\`"
+            if [ -n "${INPUT_RELEASE_NOTES// /}" ]; then
+              echo ""
+              echo "### Notes"
+              printf '%s\n' "$INPUT_RELEASE_NOTES"
+            fi
+          } > release_body.md
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.version_tag }}
+          name: "PawDL ${{ steps.meta.outputs.version_tag }}"
+          prerelease: ${{ github.event_name != 'workflow_dispatch' || inputs.prerelease }}
+          make_latest: "false"
+          body_path: release_body.md
+          files: |
+            dist/PawDL-${{ steps.meta.outputs.version_tag }}-arm64-v8a.apk
+            dist/PawDL-${{ steps.meta.outputs.version_tag }}-armeabi-v7a.apk
+            dist/SHA256SUMS.txt

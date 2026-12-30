@@ -17,3 +17,6 @@ local.properties
 .env
 debug.keystore
 .android-preview/
+
+# Allow tracking the static dummy CI keystore for consistent v1-v3 APK updates
+!signing/pawdl-static.jks

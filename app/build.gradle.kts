@@ -39,12 +39,15 @@ android {
     // Do not remove or modify these signingConfigs names. Supports both AI Studio and GitHub Actions env vars.
     signingConfigs {
         create("release") {
-            val keystorePath = System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks"
+            val keystoreFile = System.getenv("KEYSTORE_PATH")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { file(it) }
+                ?: rootProject.file("signing/pawdl-static.jks")
             val storePass = System.getenv("KEYSTORE_PASSWORD") ?: System.getenv("STORE_PASSWORD")
-            val alias = System.getenv("KEY_ALIAS") ?: "upload"
+            val alias = System.getenv("KEY_ALIAS") ?: "pawdl"
             val keyPass = System.getenv("KEY_PASSWORD")
-            if (!storePass.isNullOrBlank() && !keyPass.isNullOrBlank()) {
-                storeFile = file(keystorePath)
+            if (keystoreFile.exists() && !storePass.isNullOrBlank() && !keyPass.isNullOrBlank()) {
+                storeFile = keystoreFile
                 storePassword = storePass
                 keyAlias = alias
                 keyPassword = keyPass
