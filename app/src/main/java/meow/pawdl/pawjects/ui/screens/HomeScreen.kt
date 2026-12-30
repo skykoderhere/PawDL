@@ -151,7 +151,7 @@ fun HomeScreen(
                             )
                             if (!failed?.abiList.isNullOrBlank()) {
                                 Text(
-                                    text = "Device ABIs: ${failed?.abiList}",
+                                    text = "Device ABIs: ${failed.abiList}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

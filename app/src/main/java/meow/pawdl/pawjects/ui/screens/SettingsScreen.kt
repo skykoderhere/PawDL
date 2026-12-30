@@ -559,7 +559,7 @@ fun SettingsScreen(
                                             Text(domain.label, style = MaterialTheme.typography.bodyMedium)
                                             Text(
                                                 text = if (hasFile) {
-                                                    "${status?.sizeBytes ?: 0} B imported"
+                                                    "${status.sizeBytes} B imported"
                                                 } else {
                                                     "No cookies.txt"
                                                 },

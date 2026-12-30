@@ -1,4 +1,4 @@
-import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
+import org.gradle.api.GradleException
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -6,7 +6,10 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.google.devtools.ksp)
     alias(libs.plugins.secrets)
-    alias(libs.plugins.google.services)
+}
+
+val isReleaseBuildRequested = gradle.startParameter.taskNames.any {
+    it.contains("Release", ignoreCase = true)
 }
 
 android {
@@ -17,8 +20,8 @@ android {
         applicationId = "meow.pawdl.pawjects"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
+        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0-local"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -46,6 +49,22 @@ android {
             val storePass = System.getenv("KEYSTORE_PASSWORD") ?: System.getenv("STORE_PASSWORD")
             val alias = System.getenv("KEY_ALIAS") ?: "pawdl"
             val keyPass = System.getenv("KEY_PASSWORD")
+
+            if (isReleaseBuildRequested) {
+                if (!keystoreFile.exists()) {
+                    throw GradleException(
+                        "Release keystore not found at ${keystoreFile.absolutePath}. " +
+                            "Ensure signing/pawdl-static.jks is present or set KEYSTORE_PATH."
+                    )
+                }
+                if (storePass.isNullOrBlank() || keyPass.isNullOrBlank()) {
+                    throw GradleException(
+                        "Release signing passwords are missing. " +
+                            "Set KEYSTORE_PASSWORD (or STORE_PASSWORD) and KEY_PASSWORD."
+                    )
+                }
+            }
+
             if (keystoreFile.exists() && !storePass.isNullOrBlank() && !keyPass.isNullOrBlank()) {
                 storeFile = keystoreFile
                 storePassword = storePass
@@ -125,10 +144,6 @@ secrets {
     propertiesFileName = ".env"
     defaultPropertiesFileName = ".env.example"
     ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
-}
-
-googleServices {
-    missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN
 }
 
 dependencies {
