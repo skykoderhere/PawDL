@@ -6,13 +6,9 @@ import android.app.NotificationManager
 import android.os.Build
 import android.util.Log
 import com.farimarwat.library.YoutubeDL
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
 import meow.pawdl.pawjects.data.local.PawDLDatabase
 import meow.pawdl.pawjects.data.preferences.SettingsRepository
 import meow.pawdl.pawjects.data.repository.DownloadRepository
@@ -24,7 +20,11 @@ import meow.pawdl.pawjects.storage.MediaExporter
 sealed interface EngineInitState {
     data object Initializing : EngineInitState
     data class Ready(val version: String?, val ffmpegBundled: Boolean) : EngineInitState
-    data class Failed(val message: String, val abiList: String) : EngineInitState
+    data class Failed(
+        val summary: String,
+        val stackTrace: String,
+        val abiList: String
+    ) : EngineInitState
 }
 
 class AppContainer(application: Application) {
@@ -40,8 +40,6 @@ class PawDLApplication : Application() {
     lateinit var container: AppContainer
         private set
 
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-
     private val _engineInitState = MutableStateFlow<EngineInitState>(EngineInitState.Initializing)
     val engineInitState: StateFlow<EngineInitState> = _engineInitState.asStateFlow()
 
@@ -52,10 +50,15 @@ class PawDLApplication : Application() {
         initializeMediaEngine()
     }
 
+    /**
+     * YoutubeDl-Boom 1.0.24 init quirk:
+     * `com.farimarwat.library.YoutubeDL` is a Kotlin object whose `init(...)` launches
+     * its own background Job internally and initializes FFmpeg + aria2c together when
+     * `withFfmpeg = true` and `withAria2c = true` are passed.
+     */
     fun initializeMediaEngine() {
         _engineInitState.value = EngineInitState.Initializing
         try {
-            // Initialize YoutubeDl-Boom once with bundled FFmpeg enabled (async Job).
             YoutubeDL.init(
                 applicationContext,
                 withAria2c = true,
@@ -69,24 +72,27 @@ class PawDLApplication : Application() {
                     Log.i(TAG, "YoutubeDl-Boom initialized (version=${version ?: "bundled"})")
                 },
                 onError = { error ->
-                    val abis = Build.SUPPORTED_ABIS.joinToString(", ")
-                    val reason = error.message?.takeIf { it.isNotBlank() } ?: error::class.java.simpleName
-                    Log.e(TAG, "YoutubeDl-Boom init failed on ABI [$abis]: $reason", error)
-                    _engineInitState.value = EngineInitState.Failed(
-                        message = "Engine unavailable: $reason",
-                        abiList = abis
-                    )
+                    recordInitFailure(error)
                 }
             )
         } catch (t: Throwable) {
-            val abis = Build.SUPPORTED_ABIS.joinToString(", ")
-            val reason = t.message?.takeIf { it.isNotBlank() } ?: t::class.java.simpleName
-            Log.e(TAG, "YoutubeDl-Boom init threw on ABI [$abis]: $reason", t)
-            _engineInitState.value = EngineInitState.Failed(
-                message = "Engine unavailable: $reason",
-                abiList = abis
-            )
+            recordInitFailure(t)
         }
+    }
+
+    private fun recordInitFailure(error: Throwable) {
+        val abis = Build.SUPPORTED_ABIS.joinToString(", ")
+        val rootPart = error.cause?.let { cause ->
+            " -> ${cause.javaClass.simpleName}: ${cause.message ?: "No message"}"
+        }.orEmpty()
+        val summary = "${error.javaClass.simpleName}: ${error.message ?: "No message"}$rootPart"
+        val stackTrace = Log.getStackTraceString(error)
+        Log.e(TAG, "YoutubeDl-Boom init failed on ABI [$abis]: $summary\n$stackTrace")
+        _engineInitState.value = EngineInitState.Failed(
+            summary = summary,
+            stackTrace = stackTrace,
+            abiList = abis
+        )
     }
 
     private fun createNotificationChannels() {

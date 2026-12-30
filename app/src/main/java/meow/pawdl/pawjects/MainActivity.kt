@@ -18,9 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
@@ -79,9 +79,9 @@ private data class NavTab(
 )
 
 private val NAV_TABS = listOf(
-    NavTab(PawDLRoutes.HOME, R.string.nav_home, Icons.Filled.Home, Icons.Outlined.Home),
-    NavTab(PawDLRoutes.QUEUE, R.string.nav_queue, Icons.Filled.Download, Icons.Outlined.Download),
-    NavTab(PawDLRoutes.SETTINGS, R.string.nav_settings, Icons.Filled.Settings, Icons.Outlined.Settings)
+    NavTab(PawDLRoutes.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home),
+    NavTab(PawDLRoutes.QUEUE, R.string.nav_queue, Icons.Rounded.Download, Icons.Outlined.Download),
+    NavTab(PawDLRoutes.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings)
 )
 
 class MainActivity : ComponentActivity() {
@@ -285,7 +285,8 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                                 }
                             },
                             onShareToTelegram = viewModel::shareToTelegram,
-                            onRetryEngineInit = viewModel::retryEngineInit
+                            onRetryEngineInit = viewModel::retryEngineInit,
+                            onCopyEngineLog = viewModel::copyDiagnosticLog
                         )
                     }
 
@@ -321,6 +322,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onUpdateEngine = viewModel::triggerEngineUpdate,
                             onCheckAppUpdate = viewModel::checkAppUpdate,
                             onRetryEngineInit = viewModel::retryEngineInit,
+                            onCopyEngineLog = viewModel::copyDiagnosticLog,
                             onAria2cChange = viewModel::setAria2cEnabled,
                             onAutoRetryChange = viewModel::setAutoRetryEnabled,
                             onFilenameTemplateChange = viewModel::setFilenameTemplate,

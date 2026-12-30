@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,12 +22,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.Cookie
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.UploadFile
-import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Cookie
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -88,6 +92,7 @@ fun SettingsScreen(
     onUpdateEngine: () -> Unit,
     onCheckAppUpdate: () -> Unit,
     onRetryEngineInit: () -> Unit,
+    onCopyEngineLog: (summary: String, stackTrace: String, abiList: String) -> Unit,
     onAria2cChange: (Boolean) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
     onFilenameTemplateChange: (String) -> Unit,
@@ -121,6 +126,7 @@ fun SettingsScreen(
     var jsPathDraft by remember(settings.jsRuntimePath) { mutableStateOf(settings.jsRuntimePath) }
     var filenameDraft by remember(settings.filenameTemplate) { mutableStateOf(settings.filenameTemplate) }
     var subLangDraft by remember(settings.subtitleLanguage) { mutableStateOf(settings.subtitleLanguage) }
+    var showEngineStack by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -156,7 +162,7 @@ fun SettingsScreen(
                                 is EngineInitState.Ready ->
                                     "yt-dlp ${settings.lastEngineVersion.ifBlank { engineInitState.version ?: "bundled" }} · FFmpeg + aria2c"
                                 is EngineInitState.Initializing -> "Initializing runtime…"
-                                is EngineInitState.Failed -> engineInitState.message
+                                is EngineInitState.Failed -> engineInitState.summary
                             }
                             Text(
                                 text = versionText,
@@ -171,13 +177,62 @@ fun SettingsScreen(
                         when (engineInitState) {
                             is EngineInitState.Ready -> StatusPill("Ready", StatusSuccess)
                             is EngineInitState.Initializing -> StatusPill("Init", StatusWarning)
-                            is EngineInitState.Failed -> IconButton(onClick = onRetryEngineInit) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Retry init",
-                                    tint = StatusError
-                                )
+                            is EngineInitState.Failed -> Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = {
+                                        onCopyEngineLog(
+                                            engineInitState.summary,
+                                            engineInitState.stackTrace,
+                                            engineInitState.abiList
+                                        )
+                                    },
+                                    modifier = Modifier.testTag("copy_engine_log_settings")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy engine error log",
+                                        tint = StatusError,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (engineInitState.stackTrace.isNotBlank()) {
+                                    IconButton(onClick = { showEngineStack = !showEngineStack }) {
+                                        Icon(
+                                            imageVector = if (showEngineStack) {
+                                                Icons.Rounded.ExpandLess
+                                            } else {
+                                                Icons.Rounded.ExpandMore
+                                            },
+                                            contentDescription = "Toggle error stack trace",
+                                            tint = StatusError,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(onClick = onRetryEngineInit) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Retry init",
+                                        tint = StatusError
+                                    )
+                                }
                             }
+                        }
+                    }
+
+                    if (engineInitState is EngineInitState.Failed && showEngineStack && engineInitState.stackTrace.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 140.dp)
+                                .verticalScroll(rememberScrollState())
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            Text(
+                                text = engineInitState.stackTrace,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
 
@@ -320,7 +375,8 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             FilenameTemplates.PRESETS.forEach { (label, template) ->
@@ -333,6 +389,7 @@ fun SettingsScreen(
                                     label = { Text(label, style = MaterialTheme.typography.labelMedium) }
                                 )
                             }
+                            Spacer(Modifier.width(4.dp))
                         }
                         OutlinedTextField(
                             value = filenameDraft,
@@ -505,7 +562,7 @@ fun SettingsScreen(
                             verticalAlignment = Alignment.Top
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.WarningAmber,
+                                imageVector = Icons.Rounded.WarningAmber,
                                 contentDescription = null,
                                 tint = StatusWarning,
                                 modifier = Modifier.size(16.dp)
@@ -546,7 +603,7 @@ fun SettingsScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.Cookie,
+                                            imageVector = Icons.Rounded.Cookie,
                                             contentDescription = null,
                                             tint = if (hasFile && domainEnabled) {
                                                 MaterialTheme.colorScheme.primary
@@ -577,7 +634,7 @@ fun SettingsScreen(
                                         modifier = Modifier.testTag("import_cookie_${domain.domainKey}")
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.UploadFile,
+                                            imageVector = Icons.Rounded.UploadFile,
                                             contentDescription = "Import ${domain.label} cookies"
                                         )
                                     }
@@ -587,7 +644,7 @@ fun SettingsScreen(
                                             modifier = Modifier.testTag("clear_cookie_${domain.domainKey}")
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                imageVector = Icons.Rounded.DeleteOutline,
                                                 contentDescription = "Clear ${domain.label} cookies",
                                                 tint = StatusError
                                             )
@@ -774,7 +831,7 @@ private fun AboutLinkRow(
             Text(value, style = MaterialTheme.typography.labelLarge)
             Spacer(Modifier.width(4.dp))
             Icon(
-                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                 contentDescription = null,
                 modifier = Modifier.size(14.dp)
             )

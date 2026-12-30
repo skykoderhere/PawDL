@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -27,14 +29,17 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentPaste
-import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.Link
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,6 +53,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,12 +104,14 @@ fun HomeScreen(
     onSendToBot: (String) -> Unit,
     onShareToTelegram: (String) -> Unit,
     onRetryEngineInit: () -> Unit,
+    onCopyEngineLog: (summary: String, stackTrace: String, abiList: String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
     val detectedPlatform = UrlUtils.extractFirstUrl(state.urlInput)?.let { UrlUtils.detectPlatform(it) }
     val activeUrlForBot = UrlUtils.extractFirstUrl(state.urlInput) ?: state.detectedClipboardUrl
     val ctaFormatLabel = state.selectedCustomFormat?.displayTitle ?: state.selectedPreset.label
+    var showErrorDetails by remember { mutableStateOf(false) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -129,43 +140,92 @@ fun HomeScreen(
             )
 
             AnimatedVisibility(visible = engineInitState is EngineInitState.Failed) {
-                val failed = engineInitState as? EngineInitState.Failed
+                val failed = engineInitState as? EngineInitState.Failed ?: return@AnimatedVisibility
                 TonalPanel(
                     borderColor = StatusError.copy(alpha = 0.45f),
                     containerColor = MaterialTheme.colorScheme.errorContainer
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = failed?.message ?: "Engine failed to initialize",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = StatusError,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            if (!failed?.abiList.isNullOrBlank()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Device ABIs: ${failed.abiList}",
+                                    text = failed.summary,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = StatusError,
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (failed.abiList.isNotBlank()) {
+                                    Text(
+                                        text = "Device ABIs: ${failed.abiList}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                IconButton(
+                                    onClick = { onCopyEngineLog(failed.summary, failed.stackTrace, failed.abiList) },
+                                    modifier = Modifier.testTag("copy_engine_log_home")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ContentCopy,
+                                        contentDescription = "Copy engine error log",
+                                        tint = StatusError,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                if (failed.stackTrace.isNotBlank()) {
+                                    IconButton(onClick = { showErrorDetails = !showErrorDetails }) {
+                                        Icon(
+                                            imageVector = if (showErrorDetails) {
+                                                Icons.Rounded.ExpandLess
+                                            } else {
+                                                Icons.Rounded.ExpandMore
+                                            },
+                                            contentDescription = "Toggle error details",
+                                            tint = StatusError,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                IconButton(
+                                    onClick = onRetryEngineInit,
+                                    modifier = Modifier.testTag("retry_engine_init_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Refresh,
+                                        contentDescription = "Retry engine initialization",
+                                        tint = StatusError
+                                    )
+                                }
+                            }
+                        }
+
+                        AnimatedVisibility(visible = showErrorDetails && failed.stackTrace.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 140.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(top = 4.dp)
+                            ) {
+                                Text(
+                                    text = failed.stackTrace,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                        IconButton(
-                            onClick = onRetryEngineInit,
-                            modifier = Modifier.testTag("retry_engine_init_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Refresh,
-                                contentDescription = "Retry engine initialization",
-                                tint = StatusError
-                            )
                         }
                     }
                 }
@@ -188,7 +248,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Link,
+                            imageVector = Icons.Rounded.Link,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(16.dp)
@@ -219,7 +279,7 @@ fun HomeScreen(
                             modifier = Modifier.testTag("dismiss_clipboard_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Close,
+                                imageVector = Icons.Rounded.Close,
                                 contentDescription = "Dismiss clipboard link",
                                 modifier = Modifier.size(18.dp)
                             )
@@ -250,7 +310,7 @@ fun HomeScreen(
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = Icons.Outlined.Link,
+                                imageVector = Icons.Rounded.Link,
                                 contentDescription = null,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -262,7 +322,7 @@ fun HomeScreen(
                                     modifier = Modifier.testTag("clear_url_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Close,
+                                        imageVector = Icons.Rounded.Close,
                                         contentDescription = "Clear URL",
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -273,7 +333,7 @@ fun HomeScreen(
                                     modifier = Modifier.testTag("paste_url_button")
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.ContentPaste,
+                                        imageVector = Icons.Rounded.ContentPaste,
                                         contentDescription = stringResource(R.string.action_paste),
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -313,7 +373,7 @@ fun HomeScreen(
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.ContentPaste,
+                                imageVector = Icons.Rounded.ContentPaste,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -342,7 +402,7 @@ fun HomeScreen(
                                 )
                             } else {
                                 Icon(
-                                    imageVector = Icons.Outlined.Search,
+                                    imageVector = Icons.Rounded.Search,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
@@ -358,7 +418,6 @@ fun HomeScreen(
                 }
             }
 
-            // Inline media preview + expandable Advanced formats picker after getInfo()
             AnimatedVisibility(
                 visible = state.infoState is InfoFetchState.Loaded || state.infoState is InfoFetchState.Error,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(),
@@ -385,7 +444,7 @@ fun HomeScreen(
                         ) {
                             Row(verticalAlignment = Alignment.Top) {
                                 Icon(
-                                    imageVector = Icons.Outlined.ErrorOutline,
+                                    imageVector = Icons.Rounded.ErrorOutline,
                                     contentDescription = null,
                                     tint = StatusError,
                                     modifier = Modifier.size(18.dp)
@@ -410,7 +469,6 @@ fun HomeScreen(
                 }
             }
 
-            // Clean quick format preset chips
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(
                     modifier = Modifier
@@ -457,7 +515,7 @@ fun HomeScreen(
                 )
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Download,
+                    imageVector = Icons.Rounded.Download,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
@@ -499,7 +557,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Share,
+                                imageVector = Icons.Rounded.Share,
                                 contentDescription = stringResource(R.string.action_share_telegram),
                                 modifier = Modifier.size(16.dp),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
@@ -565,14 +623,14 @@ fun MediaPreviewCard(
                     UrlUtils.formatDuration(info.durationSeconds)?.let { dur ->
                         Text(
                             text = dur,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     if (info.formatCount > 0) {
                         Text(
                             text = "${info.formatCount} formats",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

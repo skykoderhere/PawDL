@@ -419,6 +419,20 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
         showMessage(app.getString(R.string.toast_error_copied))
     }
 
+    fun copyDiagnosticLog(summary: String, stackTrace: String, abiList: String) {
+        val report = buildString {
+            appendLine("PawDL Engine Init Diagnostics")
+            appendLine("Device ABIs: $abiList")
+            appendLine("Summary: $summary")
+            if (stackTrace.isNotBlank()) {
+                appendLine()
+                appendLine(stackTrace)
+            }
+        }
+        ClipboardHelper.copyText(app, "PawDL Engine Log", report)
+        showMessage("Engine log copied to clipboard")
+    }
+
     fun sendToBot(url: String) {
         TelegramHandoff.sendToBot(app, url, showToast = false)
         Toast.makeText(app, R.string.toast_bot_link_copied, Toast.LENGTH_SHORT).show()

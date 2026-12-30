@@ -24,10 +24,10 @@ sealed interface AppUpdateResult {
 }
 
 /**
- * Checks Pawjects' GitHub Releases endpoint for newer PawDL APKs (zero extra deps).
+ * Checks skykoderhere/PawDL GitHub Releases (including pre-releases) for newer APKs.
  */
 object AppUpdateChecker {
-    private const val RELEASES_API_URL = "https://api.github.com/repos/pawjects/pawdl/releases?per_page=5"
+    private const val RELEASES_API_URL = "https://api.github.com/repos/skykoderhere/PawDL/releases?per_page=10"
 
     suspend fun checkForUpdate(): AppUpdateResult = withContext(Dispatchers.IO) {
         val connection = runCatching {
@@ -36,7 +36,7 @@ object AppUpdateChecker {
                 connectTimeout = 8_000
                 readTimeout = 8_000
                 setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "PawDL/${BuildConfig.VERSION_NAME}")
+                setRequestProperty("User-Agent", "PawDL-Android/${BuildConfig.VERSION_NAME}")
             }
         }.getOrElse {
             return@withContext AppUpdateResult.Failed(it.message ?: "Unable to reach GitHub")
@@ -44,19 +44,28 @@ object AppUpdateChecker {
 
         try {
             val code = connection.responseCode
+            if (code == HttpURLConnection.HTTP_NOT_FOUND) {
+                return@withContext AppUpdateResult.Failed(
+                    "No accessible release found at skykoderhere/PawDL (HTTP 404 — check if repo is public or has releases)"
+                )
+            }
             if (code !in 200..299) {
                 return@withContext AppUpdateResult.Failed("GitHub returned HTTP $code")
             }
+
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             val array = JSONArray(body)
-            if (array.length() == 0) {
-                return@withContext AppUpdateResult.UpToDate(BuildConfig.VERSION_NAME)
-            }
 
-            val latest = array.getJSONObject(0)
+            // Pick the first non-draft release (allowing pre-releases like v0.1.0-pre.3).
+            val latest = (0 until array.length())
+                .asSequence()
+                .map { array.getJSONObject(it) }
+                .firstOrNull { !it.optBoolean("draft", false) }
+                ?: return@withContext AppUpdateResult.UpToDate(BuildConfig.VERSION_NAME)
+
             val tagName = latest.optString("tag_name").trim()
             val htmlUrl = latest.optString("html_url").trim()
-            val name = latest.optString("name", tagName).trim()
+            val name = latest.optString("name", tagName).trim().ifBlank { tagName }
             val isPrerelease = latest.optBoolean("prerelease", false)
             val rawNotes = latest.optString("body").trim()
             val notesPreview = rawNotes.lineSequence().take(4).joinToString("\n")
@@ -112,7 +121,13 @@ object AppUpdateChecker {
             val l = localParts.getOrElse(i) { 0 }
             if (r != l) return r > l
         }
-        return remoteTag.removePrefix("v") != localVersion.removePrefix("v") &&
-            remoteTag.contains("-pre.") && !localVersion.contains("-pre.")
+        val remotePre = remoteTag.substringAfter("-pre.", "").toIntOrNull()
+        val localPre = localVersion.substringAfter("-pre.", "").toIntOrNull()
+        return when {
+            remotePre != null && localPre != null -> remotePre > localPre
+            remoteTag.removePrefix("v") != localVersion.removePrefix("v") &&
+                remoteTag.contains("-pre.") && !localVersion.contains("-pre.") -> true
+            else -> false
+        }
     }
 }

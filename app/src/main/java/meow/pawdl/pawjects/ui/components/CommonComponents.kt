@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Hd
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Sd
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.FilterChip
@@ -27,9 +29,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.engine.FormatPreset
 
 @Composable
@@ -114,6 +119,14 @@ fun StatusPill(
     }
 }
 
+private fun FormatPreset.icon(): ImageVector = when (this) {
+    FormatPreset.BEST_VIDEO -> Icons.Rounded.AutoAwesome
+    FormatPreset.VIDEO_1080P -> Icons.Rounded.Hd
+    FormatPreset.VIDEO_720P -> Icons.Rounded.Sd
+    FormatPreset.AUDIO_M4A -> Icons.Rounded.AudioFile
+    FormatPreset.AUDIO_MP3 -> Icons.Rounded.MusicNote
+}
+
 @Composable
 fun FormatChipRow(
     selectedPreset: FormatPreset,
@@ -141,11 +154,7 @@ fun FormatChipRow(
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = if (preset.isAudioOnly) {
-                            Icons.Outlined.AudioFile
-                        } else {
-                            Icons.Outlined.VideoFile
-                        },
+                        imageVector = preset.icon(),
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -188,7 +197,7 @@ fun BotHandoffChip(
         },
         leadingIcon = {
             Icon(
-                imageVector = Icons.AutoMirrored.Outlined.Send,
+                painter = painterResource(R.drawable.ic_telegram),
                 contentDescription = "Send to @PawDownloaderRobot",
                 modifier = Modifier.size(16.dp)
             )
