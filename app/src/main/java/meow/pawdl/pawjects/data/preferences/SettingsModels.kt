@@ -37,12 +37,29 @@ enum class CookieDomain(val domainKey: String, val label: String, val hostSuffix
     }
 }
 
+object FilenameTemplates {
+    const val DEFAULT = "%(title).80B [%(id)s].%(ext)s"
+    val PRESETS = listOf(
+        "Title + ID" to DEFAULT,
+        "Title only" to "%(title).100B.%(ext)s",
+        "Uploader - Title" to "%(uploader).30B - %(title).70B.%(ext)s",
+        "Date - Title" to "%(upload_date)s - %(title).70B.%(ext)s"
+    )
+}
+
 data class PawDLSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val amoledBlack: Boolean = true,
     val dynamicColor: Boolean = false,
     val updateChannel: EngineUpdateChannel = EngineUpdateChannel.STABLE,
     val lastEngineVersion: String = "",
+    val aria2cEnabled: Boolean = false,
+    val autoRetryEnabled: Boolean = true,
+    val filenameTemplate: String = FilenameTemplates.DEFAULT,
+    val embedMetadataAndThumbnail: Boolean = true,
+    val subtitlesEnabled: Boolean = false,
+    val subtitleLanguage: String = "en",
+    val autoFetchOnPaste: Boolean = true,
     val jsRuntimeEnabled: Boolean = false,
     val jsRuntimeType: JsRuntimeType = JsRuntimeType.DENO,
     val jsRuntimePath: String = "",

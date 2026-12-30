@@ -131,6 +131,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     val tasks by viewModel.tasks.collectAsStateWithLifecycle()
     val engineInitState by viewModel.engineInitState.collectAsStateWithLifecycle()
     val updateState by viewModel.updateState.collectAsStateWithLifecycle()
+    val appReleaseState by viewModel.appReleaseState.collectAsStateWithLifecycle()
     val cookieStatuses by viewModel.cookieStatuses.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
@@ -270,6 +271,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onDismissClipboardHint = viewModel::dismissClipboardHint,
                             onFetchInfo = { viewModel.fetchInfo() },
                             onSelectPreset = viewModel::selectPreset,
+                            onSelectCustomFormat = viewModel::selectCustomFormat,
                             onDownload = {
                                 ensureNotificationPermissionAndDownload {
                                     viewModel.startDownloadFromHome()
@@ -310,13 +312,22 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             settings = settings,
                             engineInitState = engineInitState,
                             updateState = updateState,
+                            appReleaseState = appReleaseState,
                             cookieStatuses = cookieStatuses,
                             onThemeModeChange = viewModel::setThemeMode,
                             onAmoledChange = viewModel::setAmoledBlack,
                             onDynamicColorChange = viewModel::setDynamicColor,
                             onUpdateChannelChange = viewModel::setUpdateChannel,
                             onUpdateEngine = viewModel::triggerEngineUpdate,
+                            onCheckAppUpdate = viewModel::checkAppUpdate,
                             onRetryEngineInit = viewModel::retryEngineInit,
+                            onAria2cChange = viewModel::setAria2cEnabled,
+                            onAutoRetryChange = viewModel::setAutoRetryEnabled,
+                            onFilenameTemplateChange = viewModel::setFilenameTemplate,
+                            onEmbedMetadataChange = viewModel::setEmbedMetadataAndThumbnail,
+                            onSubtitlesEnabledChange = viewModel::setSubtitlesEnabled,
+                            onSubtitleLanguageChange = viewModel::setSubtitleLanguage,
+                            onAutoFetchOnPasteChange = viewModel::setAutoFetchOnPaste,
                             onJsRuntimeEnabledChange = viewModel::setJsRuntimeEnabled,
                             onJsRuntimeTypeChange = viewModel::setJsRuntimeType,
                             onJsRuntimePathChange = viewModel::setJsRuntimePath,
@@ -339,8 +350,10 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
         ShareDownloadSheet(
             url = sharedUrl,
             selectedPreset = homeState.shareSheetPreset,
+            selectedCustomFormat = homeState.shareSheetCustomFormat,
             infoState = homeState.shareSheetInfoState,
             onSelectPreset = viewModel::selectShareSheetPreset,
+            onSelectCustomFormat = viewModel::selectShareSheetCustomFormat,
             onDownload = {
                 ensureNotificationPermissionAndDownload {
                     viewModel.startDownloadFromShareSheet()

@@ -19,6 +19,78 @@ enum class FormatPreset(
     }
 }
 
+enum class FormatKind {
+    MUXED,
+    VIDEO_ONLY,
+    AUDIO_ONLY
+}
+
+data class ParsedMediaFormat(
+    val formatId: String,
+    val ext: String,
+    val height: Int,
+    val width: Int,
+    val fps: Int,
+    val vcodec: String?,
+    val acodec: String?,
+    val tbrKbps: Int,
+    val abrKbps: Int,
+    val fileSizeBytes: Long,
+    val formatNote: String?,
+    val kind: FormatKind
+) {
+    val displayTitle: String
+        get() = when (kind) {
+            FormatKind.AUDIO_ONLY -> {
+                val rate = if (abrKbps > 0) "${abrKbps}k" else if (tbrKbps > 0) "${tbrKbps}k" else "Audio"
+                "${ext.uppercase()} · $rate"
+            }
+            else -> {
+                val res = if (height > 0) "${height}p" else (formatNote?.takeIf { it.isNotBlank() } ?: "Video")
+                val fpsTag = if (fps > 30) "${fps}fps" else ""
+                listOf(res, fpsTag, ext.uppercase()).filter { it.isNotBlank() }.joinToString(" · ")
+            }
+        }
+
+    val codecSummary: String
+        get() = when (kind) {
+            FormatKind.MUXED -> listOfNotNull(shortCodec(vcodec), shortCodec(acodec)).joinToString(" + ")
+            FormatKind.VIDEO_ONLY -> "${shortCodec(vcodec) ?: "video"} (video only + best audio)"
+            FormatKind.AUDIO_ONLY -> shortCodec(acodec) ?: "audio"
+        }
+
+    val selectorExpression: String
+        get() = when (kind) {
+            FormatKind.VIDEO_ONLY -> "$formatId+ba/$formatId"
+            FormatKind.MUXED, FormatKind.AUDIO_ONLY -> formatId
+        }
+
+    val formattedSize: String?
+        get() = formatBytes(fileSizeBytes)
+
+    val chipLabel: String
+        get() = if (formattedSize != null) "$displayTitle ($formattedSize)" else displayTitle
+
+    private fun shortCodec(raw: String?): String? {
+        if (raw.isNullOrBlank() || raw.equals("none", ignoreCase = true)) return null
+        return raw.substringBefore('.').lowercase()
+    }
+
+    companion object {
+        fun formatBytes(bytes: Long): String? {
+            if (bytes <= 0L) return null
+            val kb = bytes / 1024.0
+            val mb = kb / 1024.0
+            val gb = mb / 1024.0
+            return when {
+                gb >= 1.0 -> "%.2f GB".format(gb)
+                mb >= 1.0 -> "%.1f MB".format(mb)
+                else -> "%.0f KB".format(kb)
+            }
+        }
+    }
+}
+
 data class MediaPreviewInfo(
     val url: String,
     val title: String,
@@ -27,7 +99,8 @@ data class MediaPreviewInfo(
     val thumbnailUrl: String?,
     val platformLabel: String,
     val availableHeights: List<Int> = emptyList(),
-    val formatCount: Int = 0
+    val formatCount: Int = 0,
+    val formats: List<ParsedMediaFormat> = emptyList()
 )
 
 data class DownloadProgressUpdate(

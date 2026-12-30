@@ -24,6 +24,13 @@ class SettingsRepository(private val context: Context) {
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
         val LAST_ENGINE_VERSION = stringPreferencesKey("last_engine_version")
+        val ARIA2C_ENABLED = booleanPreferencesKey("aria2c_enabled")
+        val AUTO_RETRY_ENABLED = booleanPreferencesKey("auto_retry_enabled")
+        val FILENAME_TEMPLATE = stringPreferencesKey("filename_template")
+        val EMBED_METADATA_THUMB = booleanPreferencesKey("embed_metadata_thumb")
+        val SUBTITLES_ENABLED = booleanPreferencesKey("subtitles_enabled")
+        val SUBTITLE_LANGUAGE = stringPreferencesKey("subtitle_language")
+        val AUTO_FETCH_ON_PASTE = booleanPreferencesKey("auto_fetch_on_paste")
         val JS_RUNTIME_ENABLED = booleanPreferencesKey("js_runtime_enabled")
         val JS_RUNTIME_TYPE = stringPreferencesKey("js_runtime_type")
         val JS_RUNTIME_PATH = stringPreferencesKey("js_runtime_path")
@@ -48,6 +55,17 @@ class SettingsRepository(private val context: Context) {
                     ?.let { runCatching { EngineUpdateChannel.valueOf(it) }.getOrNull() }
                     ?: EngineUpdateChannel.STABLE,
                 lastEngineVersion = prefs[Keys.LAST_ENGINE_VERSION].orEmpty(),
+                aria2cEnabled = prefs[Keys.ARIA2C_ENABLED] ?: false,
+                autoRetryEnabled = prefs[Keys.AUTO_RETRY_ENABLED] ?: true,
+                filenameTemplate = prefs[Keys.FILENAME_TEMPLATE]
+                    ?.takeIf { it.isNotBlank() }
+                    ?: FilenameTemplates.DEFAULT,
+                embedMetadataAndThumbnail = prefs[Keys.EMBED_METADATA_THUMB] ?: true,
+                subtitlesEnabled = prefs[Keys.SUBTITLES_ENABLED] ?: false,
+                subtitleLanguage = prefs[Keys.SUBTITLE_LANGUAGE]
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "en",
+                autoFetchOnPaste = prefs[Keys.AUTO_FETCH_ON_PASTE] ?: true,
                 jsRuntimeEnabled = prefs[Keys.JS_RUNTIME_ENABLED] ?: false,
                 jsRuntimeType = prefs[Keys.JS_RUNTIME_TYPE]
                     ?.let { runCatching { JsRuntimeType.valueOf(it) }.getOrNull() }
@@ -80,6 +98,36 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLastEngineVersion(version: String) {
         context.pawdlDataStore.edit { it[Keys.LAST_ENGINE_VERSION] = version }
+    }
+
+    suspend fun setAria2cEnabled(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.ARIA2C_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoRetryEnabled(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.AUTO_RETRY_ENABLED] = enabled }
+    }
+
+    suspend fun setFilenameTemplate(template: String) {
+        val cleaned = template.trim().ifBlank { FilenameTemplates.DEFAULT }
+        context.pawdlDataStore.edit { it[Keys.FILENAME_TEMPLATE] = cleaned }
+    }
+
+    suspend fun setEmbedMetadataAndThumbnail(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.EMBED_METADATA_THUMB] = enabled }
+    }
+
+    suspend fun setSubtitlesEnabled(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.SUBTITLES_ENABLED] = enabled }
+    }
+
+    suspend fun setSubtitleLanguage(lang: String) {
+        val cleaned = lang.trim().ifBlank { "en" }
+        context.pawdlDataStore.edit { it[Keys.SUBTITLE_LANGUAGE] = cleaned }
+    }
+
+    suspend fun setAutoFetchOnPaste(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.AUTO_FETCH_ON_PASTE] = enabled }
     }
 
     suspend fun setJsRuntimeEnabled(enabled: Boolean) {

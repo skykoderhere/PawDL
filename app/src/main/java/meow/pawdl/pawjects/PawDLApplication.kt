@@ -58,7 +58,7 @@ class PawDLApplication : Application() {
             // Initialize YoutubeDl-Boom once with bundled FFmpeg enabled (async Job).
             YoutubeDL.init(
                 applicationContext,
-                withAria2c = false,
+                withAria2c = true,
                 withFfmpeg = true,
                 onSuccess = {
                     val version = runCatching { container.engine.getInstalledVersion() }.getOrNull()

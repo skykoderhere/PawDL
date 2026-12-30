@@ -14,9 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import meow.pawdl.pawjects.PawDLApplication
-import meow.pawdl.pawjects.data.local.DownloadStatus
 import meow.pawdl.pawjects.data.local.DownloadTaskEntity
 import meow.pawdl.pawjects.engine.FormatPreset
 import java.util.concurrent.ConcurrentHashMap
@@ -24,8 +24,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Foreground dataSync service executing queued media downloads sequentially.
- * Guarantees staging inside app-owned pawdl_tmp/<taskId>/, MediaStore export
- * to Downloads/PawDL on completion, and cleanup in finally blocks.
+ * Supports custom format selectors, auto-retry with exponential backoff on
+ * transient network drops, MediaStore export to Downloads/PawDL, and cleanup
+ * in finally blocks.
  */
 class DownloadService : Service() {
 
@@ -148,66 +149,98 @@ class DownloadService : Service() {
             return
         }
 
-        val processId = "pawdl_$taskId"
         val stagingDir = exporter.getTaskTempDir(taskId)
         val settings = settingsRepository.current()
         val preset = FormatPreset.fromId(task.formatPresetId)
+        val maxAttempts = if (settings.autoRetryEnabled) 3 else 1
         var lastEmitMillis = 0L
 
         try {
-            activeProcessIds[taskId] = processId
-            repository.markRunning(taskId, progress = -1, speed = null, eta = null)
-            updateNotification(taskId, task.title, -1, null, null)
+            var attempt = 1
+            var finalError: Throwable? = null
+            var succeeded = false
 
-            val downloadResult = engine.downloadToStagingDir(
-                url = task.url,
-                preset = preset,
-                stagingDir = stagingDir,
-                settings = settings,
-                processId = processId,
-                onProcessStarted = { startedId ->
-                    activeProcessIds[taskId] = startedId
-                },
-                onProgress = { progress ->
-                    val now = System.currentTimeMillis()
-                    if (now - lastEmitMillis >= PROGRESS_THROTTLE_MS || progress.percent == 100) {
-                        lastEmitMillis = now
-                        updateNotification(
-                            taskId = taskId,
-                            title = task.title,
-                            percent = progress.percent,
-                            speed = progress.speedText,
-                            eta = progress.etaText
-                        )
-                        serviceScope.launch {
-                            if (taskId !in cancelledTaskIds) {
-                                repository.markRunning(
-                                    id = taskId,
-                                    progress = progress.percent,
-                                    speed = progress.speedText,
-                                    eta = progress.etaText
-                                )
+            while (attempt <= maxAttempts && !succeeded) {
+                if (taskId in cancelledTaskIds) {
+                    repository.markCancelled(taskId)
+                    return
+                }
+
+                val processId = "pawdl_${taskId}_$attempt"
+                activeProcessIds[taskId] = processId
+
+                val retryLabel = if (attempt > 1) "Retry ${attempt - 1}/${maxAttempts - 1}" else null
+                repository.markRunning(taskId, progress = -1, speed = retryLabel, eta = null)
+                updateNotification(taskId, task.title, -1, retryLabel, null)
+
+                val downloadResult = engine.downloadToStagingDir(
+                    url = task.url,
+                    preset = preset,
+                    customFormatSelector = task.customFormatSelector,
+                    stagingDir = stagingDir,
+                    settings = settings,
+                    processId = processId,
+                    onProcessStarted = { startedId ->
+                        activeProcessIds[taskId] = startedId
+                    },
+                    onProgress = { progress ->
+                        val now = System.currentTimeMillis()
+                        if (now - lastEmitMillis >= PROGRESS_THROTTLE_MS || progress.percent == 100) {
+                            lastEmitMillis = now
+                            updateNotification(
+                                taskId = taskId,
+                                title = task.title,
+                                percent = progress.percent,
+                                speed = progress.speedText ?: retryLabel,
+                                eta = progress.etaText
+                            )
+                            serviceScope.launch {
+                                if (taskId !in cancelledTaskIds) {
+                                    repository.markRunning(
+                                        id = taskId,
+                                        progress = progress.percent,
+                                        speed = progress.speedText ?: retryLabel,
+                                        eta = progress.etaText
+                                    )
+                                }
                             }
                         }
                     }
-                }
-            )
+                )
 
-            if (taskId in cancelledTaskIds) {
-                repository.markCancelled(taskId)
-                return
+                if (taskId in cancelledTaskIds) {
+                    repository.markCancelled(taskId)
+                    return
+                }
+
+                if (downloadResult.isSuccess) {
+                    succeeded = true
+                } else {
+                    val err = downloadResult.exceptionOrNull()
+                    if (err is CancellationException) {
+                        repository.markCancelled(taskId)
+                        return
+                    }
+                    finalError = err
+                    val canRetry = attempt < maxAttempts && isTransientNetworkError(err?.message)
+                    if (canRetry) {
+                        val backoffMs = attempt * 2_000L
+                        val waitText = "Retrying in ${backoffMs / 1000}s…"
+                        repository.markRunning(taskId, progress = -1, speed = waitText, eta = null)
+                        updateNotification(taskId, task.title, -1, waitText, null)
+                        delay(backoffMs)
+                        attempt++
+                    } else {
+                        break
+                    }
+                }
             }
 
-            if (downloadResult.isFailure) {
-                val err = downloadResult.exceptionOrNull()
-                if (err is CancellationException || taskId in cancelledTaskIds) {
-                    repository.markCancelled(taskId)
-                } else {
-                    repository.markFailed(
-                        id = taskId,
-                        errorMessage = err?.message?.takeIf { it.isNotBlank() } ?: "Download failed"
-                    )
-                }
+            if (!succeeded) {
+                repository.markFailed(
+                    id = taskId,
+                    errorMessage = finalError?.message?.takeIf { it.isNotBlank() } ?: "Download failed"
+                )
                 return
             }
 
@@ -240,9 +273,14 @@ class DownloadService : Service() {
         } finally {
             activeProcessIds.remove(taskId)
             cancelledTaskIds.remove(taskId)
-            // Always clean up app-owned staging directory (success, failure, or cancellation).
             exporter.cleanupTaskTempDir(taskId)
         }
+    }
+
+    private fun isTransientNetworkError(message: String?): Boolean {
+        if (message.isNullOrBlank()) return false
+        val lower = message.lowercase()
+        return TRANSIENT_ERROR_HINTS.any { lower.contains(it) }
     }
 
     companion object {
@@ -250,6 +288,22 @@ class DownloadService : Service() {
         const val ACTION_CANCEL_TASK = "meow.pawdl.pawjects.action.CANCEL_TASK"
         const val EXTRA_TASK_ID = "extra_task_id"
         private const val PROGRESS_THROTTLE_MS = 350L
+        private val TRANSIENT_ERROR_HINTS = listOf(
+            "timed out",
+            "timeout",
+            "connection reset",
+            "connection aborted",
+            "temporary failure",
+            "unable to resolve host",
+            "network is unreachable",
+            "http error 429",
+            "http error 502",
+            "http error 503",
+            "http error 504",
+            "ssl",
+            "broken pipe",
+            "eof"
+        )
 
         fun startQueue(context: Context) {
             val intent = Intent(context, DownloadService::class.java).apply {

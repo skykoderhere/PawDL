@@ -26,7 +26,11 @@ import meow.pawdl.pawjects.engine.CookieFileStatus
 import meow.pawdl.pawjects.engine.EngineUpdateOutcome
 import meow.pawdl.pawjects.engine.FormatPreset
 import meow.pawdl.pawjects.engine.MediaPreviewInfo
+import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.service.DownloadService
+import meow.pawdl.pawjects.util.AppReleaseInfo
+import meow.pawdl.pawjects.util.AppUpdateChecker
+import meow.pawdl.pawjects.util.AppUpdateResult
 import meow.pawdl.pawjects.util.ClipboardHelper
 import meow.pawdl.pawjects.util.TelegramHandoff
 import meow.pawdl.pawjects.util.UrlUtils
@@ -42,10 +46,12 @@ sealed interface InfoFetchState {
 data class HomeUiState(
     val urlInput: String = "",
     val selectedPreset: FormatPreset = FormatPreset.BEST_VIDEO,
+    val selectedCustomFormat: ParsedMediaFormat? = null,
     val detectedClipboardUrl: String? = null,
     val infoState: InfoFetchState = InfoFetchState.Idle,
     val sharedUrlForSheet: String? = null,
     val shareSheetPreset: FormatPreset = FormatPreset.BEST_VIDEO,
+    val shareSheetCustomFormat: ParsedMediaFormat? = null,
     val shareSheetInfoState: InfoFetchState = InfoFetchState.Idle
 )
 
@@ -53,6 +59,13 @@ data class EngineUpdateUiState(
     val isUpdating: Boolean = false,
     val lastMessage: String? = null,
     val isError: Boolean = false
+)
+
+data class AppReleaseCheckUiState(
+    val isChecking: Boolean = false,
+    val message: String? = null,
+    val isError: Boolean = false,
+    val availableRelease: AppReleaseInfo? = null
 )
 
 class PawDLViewModel(application: Application) : AndroidViewModel(application) {
@@ -78,6 +91,9 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _updateState = MutableStateFlow(EngineUpdateUiState())
     val updateState: StateFlow<EngineUpdateUiState> = _updateState.asStateFlow()
+
+    private val _appReleaseState = MutableStateFlow(AppReleaseCheckUiState())
+    val appReleaseState: StateFlow<AppReleaseCheckUiState> = _appReleaseState.asStateFlow()
 
     private val _cookieStatuses = MutableStateFlow(container.cookieStore.getAllStatuses())
     val cookieStatuses: StateFlow<Map<CookieDomain, CookieFileStatus>> = _cookieStatuses.asStateFlow()
@@ -116,17 +132,24 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     fun useClipboardUrl() {
         val url = _homeState.value.detectedClipboardUrl ?: return
-        _homeState.value = _homeState.value.copy(
-            urlInput = url,
-            detectedClipboardUrl = null,
-            infoState = InfoFetchState.Idle
-        )
-        fetchInfo(url)
+        viewModelScope.launch {
+            val autoFetch = container.settingsRepository.current().autoFetchOnPaste
+            _homeState.value = _homeState.value.copy(
+                urlInput = url,
+                detectedClipboardUrl = null,
+                selectedCustomFormat = null,
+                infoState = InfoFetchState.Idle
+            )
+            if (autoFetch) {
+                fetchInfo(url)
+            }
+        }
     }
 
     fun onUrlInputChange(value: String) {
         _homeState.value = _homeState.value.copy(
             urlInput = value,
+            selectedCustomFormat = if (value != _homeState.value.urlInput) null else _homeState.value.selectedCustomFormat,
             infoState = if (value.isBlank()) InfoFetchState.Idle else _homeState.value.infoState
         )
     }
@@ -139,9 +162,14 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
                 _homeState.value = _homeState.value.copy(
                     urlInput = pasted,
                     detectedClipboardUrl = null,
+                    selectedCustomFormat = null,
                     infoState = InfoFetchState.Idle
                 )
-                fetchInfo(pasted)
+                if (currentSettings.autoFetchOnPaste) {
+                    fetchInfo(pasted)
+                } else {
+                    showMessage(app.getString(R.string.toast_link_pasted))
+                }
             } else {
                 showMessage("Clipboard has no valid URL")
             }
@@ -151,16 +179,31 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     fun clearUrlInput() {
         _homeState.value = _homeState.value.copy(
             urlInput = "",
+            selectedCustomFormat = null,
             infoState = InfoFetchState.Idle
         )
     }
 
     fun selectPreset(preset: FormatPreset) {
-        _homeState.value = _homeState.value.copy(selectedPreset = preset)
+        _homeState.value = _homeState.value.copy(
+            selectedPreset = preset,
+            selectedCustomFormat = null
+        )
+    }
+
+    fun selectCustomFormat(format: ParsedMediaFormat?) {
+        _homeState.value = _homeState.value.copy(selectedCustomFormat = format)
     }
 
     fun selectShareSheetPreset(preset: FormatPreset) {
-        _homeState.value = _homeState.value.copy(shareSheetPreset = preset)
+        _homeState.value = _homeState.value.copy(
+            shareSheetPreset = preset,
+            shareSheetCustomFormat = null
+        )
+    }
+
+    fun selectShareSheetCustomFormat(format: ParsedMediaFormat?) {
+        _homeState.value = _homeState.value.copy(shareSheetCustomFormat = format)
     }
 
     fun handleIncomingSharedText(rawText: String?) {
@@ -172,7 +215,8 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             _homeState.value = _homeState.value.copy(
                 sharedUrlForSheet = extracted,
                 shareSheetInfoState = InfoFetchState.Idle,
-                shareSheetPreset = FormatPreset.BEST_VIDEO
+                shareSheetPreset = FormatPreset.BEST_VIDEO,
+                shareSheetCustomFormat = null
             )
             fetchShareSheetInfo(extracted)
         }
@@ -181,6 +225,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     fun dismissShareSheet() {
         _homeState.value = _homeState.value.copy(
             sharedUrlForSheet = null,
+            shareSheetCustomFormat = null,
             shareSheetInfoState = InfoFetchState.Idle
         )
     }
@@ -195,6 +240,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             }
             _homeState.value = _homeState.value.copy(
                 urlInput = cleaned,
+                selectedCustomFormat = null,
                 infoState = InfoFetchState.Loading
             )
             if (engineInitState.value !is EngineInitState.Ready) {
@@ -255,6 +301,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
         enqueueDownload(
             rawUrl = state.urlInput,
             preset = state.selectedPreset,
+            customFormat = state.selectedCustomFormat,
             preview = (state.infoState as? InfoFetchState.Loaded)?.info
         )
     }
@@ -265,6 +312,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
         enqueueDownload(
             rawUrl = url,
             preset = state.shareSheetPreset,
+            customFormat = state.shareSheetCustomFormat,
             preview = (state.shareSheetInfoState as? InfoFetchState.Loaded)?.info
         )
         dismissShareSheet()
@@ -273,6 +321,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     private fun enqueueDownload(
         rawUrl: String,
         preset: FormatPreset,
+        customFormat: ParsedMediaFormat?,
         preview: MediaPreviewInfo?
     ) {
         viewModelScope.launch {
@@ -289,13 +338,15 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             val taskId = UUID.randomUUID().toString()
+            val formatLabel = customFormat?.displayTitle ?: preset.label
             val task = DownloadTaskEntity(
                 id = taskId,
                 url = cleaned,
                 title = preview?.title ?: cleaned,
                 platform = preview?.platformLabel ?: UrlUtils.detectPlatform(cleaned).label,
-                formatLabel = preset.label,
+                formatLabel = formatLabel,
                 formatPresetId = preset.id,
+                customFormatSelector = customFormat?.selectorExpression,
                 thumbnailUrl = preview?.thumbnailUrl,
                 status = DownloadStatus.QUEUED.name
             )
@@ -398,6 +449,63 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setUpdateChannel(channel: EngineUpdateChannel) {
         viewModelScope.launch { container.settingsRepository.setUpdateChannel(channel) }
+    }
+
+    fun setAria2cEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAria2cEnabled(enabled) }
+    }
+
+    fun setAutoRetryEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAutoRetryEnabled(enabled) }
+    }
+
+    fun setFilenameTemplate(template: String) {
+        viewModelScope.launch { container.settingsRepository.setFilenameTemplate(template) }
+    }
+
+    fun setEmbedMetadataAndThumbnail(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setEmbedMetadataAndThumbnail(enabled) }
+    }
+
+    fun setSubtitlesEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setSubtitlesEnabled(enabled) }
+    }
+
+    fun setSubtitleLanguage(lang: String) {
+        viewModelScope.launch { container.settingsRepository.setSubtitleLanguage(lang) }
+    }
+
+    fun setAutoFetchOnPaste(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAutoFetchOnPaste(enabled) }
+    }
+
+    fun checkAppUpdate() {
+        if (_appReleaseState.value.isChecking) return
+        viewModelScope.launch {
+            _appReleaseState.value = AppReleaseCheckUiState(isChecking = true, message = "Checking GitHub Releases…")
+            when (val res = AppUpdateChecker.checkForUpdate()) {
+                is AppUpdateResult.UpdateAvailable -> {
+                    _appReleaseState.value = AppReleaseCheckUiState(
+                        isChecking = false,
+                        message = "Update available: ${res.release.tagName}",
+                        availableRelease = res.release
+                    )
+                }
+                is AppUpdateResult.UpToDate -> {
+                    _appReleaseState.value = AppReleaseCheckUiState(
+                        isChecking = false,
+                        message = "Up to date (v${res.currentVersion})"
+                    )
+                }
+                is AppUpdateResult.Failed -> {
+                    _appReleaseState.value = AppReleaseCheckUiState(
+                        isChecking = false,
+                        message = res.message,
+                        isError = true
+                    )
+                }
+            }
+        }
     }
 
     fun triggerEngineUpdate() {

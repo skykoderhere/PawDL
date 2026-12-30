@@ -3,6 +3,7 @@ package meow.pawdl.pawjects.engine
 import android.content.Context
 import com.farimarwat.commons.UpdateChannel
 import com.farimarwat.commons.UpdateStatus
+import com.farimarwat.commons.VideoFormat
 import com.farimarwat.commons.YoutubeDLRequest
 import com.farimarwat.library.YoutubeDL
 import kotlinx.coroutines.Dispatchers
@@ -10,6 +11,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
+import meow.pawdl.pawjects.data.preferences.FilenameTemplates
 import meow.pawdl.pawjects.data.preferences.PawDLSettings
 import meow.pawdl.pawjects.util.UrlUtils
 import java.io.File
@@ -18,8 +20,9 @@ import kotlin.coroutines.resume
 /**
  * Clean wrapper around io.github.farimarwat:youtubedl-boom:1.0.24
  * (packages: com.farimarwat.library.* and com.farimarwat.commons.*).
- * Supports external JS runtime hook (--js-runtimes), optional per-domain cookies,
- * progress reporting, process cancellation by ID, and STABLE/NIGHTLY updates.
+ * Supports real parsed format selection, bundled aria2c acceleration,
+ * custom filename templates, metadata/thumbnail/subtitle embedding,
+ * external JS runtime hook, optional per-domain cookies, and STABLE/NIGHTLY updates.
  */
 class YoutubeDlEngine(
     private val context: Context,
@@ -45,12 +48,11 @@ class YoutubeDlEngine(
                 request,
                 onSuccess = { info ->
                     if (!continuation.isActive) return@getInfo
-                    val heights = info.formats
-                        ?.mapNotNull { it.height }
-                        ?.filter { it > 0 }
-                        ?.distinct()
-                        ?.sortedDescending()
-                        .orEmpty()
+                    val parsedFormats = parseFormats(info.formats)
+                    val heights = parsedFormats
+                        .mapNotNull { it.height.takeIf { h -> h > 0 } }
+                        .distinct()
+                        .sortedDescending()
                     val preview = MediaPreviewInfo(
                         url = url,
                         title = info.title?.takeIf { it.isNotBlank() } ?: url,
@@ -59,7 +61,8 @@ class YoutubeDlEngine(
                         thumbnailUrl = info.thumbnail?.takeIf { it.isNotBlank() },
                         platformLabel = UrlUtils.detectPlatform(url).label,
                         availableHeights = heights,
-                        formatCount = info.formats?.size ?: 0
+                        formatCount = parsedFormats.size,
+                        formats = parsedFormats
                     )
                     continuation.resume(Result.success(preview))
                 },
@@ -74,6 +77,7 @@ class YoutubeDlEngine(
     suspend fun downloadToStagingDir(
         url: String,
         preset: FormatPreset,
+        customFormatSelector: String?,
         stagingDir: File,
         settings: PawDLSettings,
         processId: String,
@@ -81,12 +85,42 @@ class YoutubeDlEngine(
         onProgress: (DownloadProgressUpdate) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
         suspendCancellableCoroutine { continuation ->
+            val template = settings.filenameTemplate.trim().ifBlank { FilenameTemplates.DEFAULT }
             val request = YoutubeDLRequest(url).apply {
                 addOption("--no-playlist")
                 addOption("--no-mtime")
                 addOption("--newline")
-                addOption("-o", File(stagingDir, "%(title).80B [%(id)s].%(ext)s").absolutePath)
-                applyFormatPreset(preset)
+                addOption("-o", File(stagingDir, template).absolutePath)
+
+                if (!customFormatSelector.isNullOrBlank()) {
+                    addOption("-f", customFormatSelector)
+                    addOption("--merge-output-format", "mp4/mkv")
+                } else {
+                    applyFormatPreset(preset)
+                }
+
+                // Bundled aria2c multi-connection acceleration (optional toggle in Settings)
+                if (settings.aria2cEnabled) {
+                    addOption("--downloader", "libaria2c.so")
+                    addOption("--external-downloader-args", "aria2c:-x 8 -s 8 -k 1M")
+                }
+
+                // Metadata & thumbnail embedding (optional toggle in Settings)
+                if (settings.embedMetadataAndThumbnail) {
+                    addOption("--embed-metadata")
+                    addOption("--embed-thumbnail")
+                }
+
+                // Optional subtitle download & embed (skipped for audio-only presets unless custom)
+                val isAudioOnlyPreset = customFormatSelector.isNullOrBlank() && preset.isAudioOnly
+                if (settings.subtitlesEnabled && !isAudioOnlyPreset) {
+                    val lang = settings.subtitleLanguage.trim().ifBlank { "en" }
+                    addOption("--write-subs")
+                    addOption("--write-auto-subs")
+                    addOption("--sub-langs", lang)
+                    addOption("--embed-subs")
+                }
+
                 applyCommonOptions(url, settings)
             }
 
@@ -162,6 +196,56 @@ class YoutubeDlEngine(
             job.join()
             result ?: EngineUpdateOutcome.Failed("Update did not return a status")
         }
+
+    private fun parseFormats(rawFormats: List<VideoFormat>?): List<ParsedMediaFormat> {
+        if (rawFormats.isNullOrEmpty()) return emptyList()
+        return rawFormats
+            .filter { f ->
+                val id = f.formatId
+                val ext = f.ext?.lowercase().orEmpty()
+                !id.isNullOrBlank() && ext != "mhtml" && ext != "none"
+            }
+            .map { f ->
+                val hasVideo = !f.vcodec.isNullOrBlank() && !f.vcodec.equals("none", ignoreCase = true)
+                val hasAudio = !f.acodec.isNullOrBlank() && !f.acodec.equals("none", ignoreCase = true)
+                val kind = when {
+                    hasVideo && hasAudio -> FormatKind.MUXED
+                    hasVideo -> FormatKind.VIDEO_ONLY
+                    hasAudio -> FormatKind.AUDIO_ONLY
+                    f.height > 0 -> FormatKind.VIDEO_ONLY
+                    else -> FormatKind.AUDIO_ONLY
+                }
+                val size = if (f.fileSize > 0L) f.fileSize else f.fileSizeApproximate
+                ParsedMediaFormat(
+                    formatId = f.formatId.orEmpty(),
+                    ext = f.ext?.takeIf { it.isNotBlank() } ?: "bin",
+                    height = f.height,
+                    width = f.width,
+                    fps = f.fps,
+                    vcodec = f.vcodec?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) },
+                    acodec = f.acodec?.takeIf { it.isNotBlank() && !it.equals("none", ignoreCase = true) },
+                    tbrKbps = f.tbr,
+                    abrKbps = f.abr,
+                    fileSizeBytes = size,
+                    formatNote = f.formatNote?.takeIf { it.isNotBlank() },
+                    kind = kind
+                )
+            }
+            .sortedWith(
+                compareBy<ParsedMediaFormat> {
+                    when (it.kind) {
+                        FormatKind.MUXED -> 0
+                        FormatKind.VIDEO_ONLY -> 1
+                        FormatKind.AUDIO_ONLY -> 2
+                    }
+                }
+                    .thenByDescending { it.height }
+                    .thenByDescending { it.fps }
+                    .thenByDescending { it.abrKbps }
+                    .thenByDescending { it.tbrKbps }
+            )
+            .distinctBy { "${it.kind}_${it.height}_${it.fps}_${it.ext}_${it.vcodec}_${it.abrKbps}" }
+    }
 
     private fun YoutubeDLRequest.applyFormatPreset(preset: FormatPreset) {
         when (preset) {

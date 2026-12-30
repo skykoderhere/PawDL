@@ -1,6 +1,9 @@
 package meow.pawdl.pawjects.ui.screens
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -26,15 +30,23 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DownloadDone
 import androidx.compose.material.icons.outlined.Inbox
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +55,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -61,6 +74,14 @@ import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.ui.theme.StatusSuccess
 import meow.pawdl.pawjects.ui.theme.StatusWarning
 
+private enum class StatusFilter(val label: String) {
+    ALL("All"),
+    COMPLETED("Done"),
+    FAILED("Failed"),
+    CANCELLED("Cancelled")
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QueueScreen(
     tasks: List<DownloadTaskEntity>,
@@ -74,10 +95,40 @@ fun QueueScreen(
     onSendToBot: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeTasks = remember(tasks) { tasks.filter { it.parsedStatus.isActive } }
-    val historyTasks = remember(tasks) { tasks.filter { it.parsedStatus.isTerminal } }
+    var searchQuery by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf(StatusFilter.ALL) }
+    var platformFilter by remember { mutableStateOf<String?>(null) }
     var pendingDeleteTask by remember { mutableStateOf<DownloadTaskEntity?>(null) }
     var alsoDeleteFile by remember { mutableStateOf(false) }
+
+    val availablePlatforms = remember(tasks) {
+        tasks.map { it.platform }.distinct().sorted()
+    }
+
+    val activeTasks = remember(tasks) { tasks.filter { it.parsedStatus.isActive } }
+    val filteredHistory = remember(tasks, searchQuery, statusFilter, platformFilter) {
+        val q = searchQuery.trim().lowercase()
+        tasks
+            .filter { it.parsedStatus.isTerminal }
+            .filter { task ->
+                when (statusFilter) {
+                    StatusFilter.ALL -> true
+                    StatusFilter.COMPLETED -> task.parsedStatus == DownloadStatus.COMPLETED
+                    StatusFilter.FAILED -> task.parsedStatus == DownloadStatus.FAILED
+                    StatusFilter.CANCELLED -> task.parsedStatus == DownloadStatus.CANCELLED
+                }
+            }
+            .filter { task -> platformFilter == null || task.platform == platformFilter }
+            .filter { task ->
+                q.isEmpty() ||
+                    task.title.lowercase().contains(q) ||
+                    task.url.lowercase().contains(q) ||
+                    task.platform.lowercase().contains(q) ||
+                    task.formatLabel.lowercase().contains(q)
+            }
+    }
+
+    val totalHistoryCount = remember(tasks) { tasks.count { it.parsedStatus.isTerminal } }
 
     pendingDeleteTask?.let { task ->
         AlertDialog(
@@ -146,7 +197,7 @@ fun QueueScreen(
                 BrandMarkHeader(
                     subtitle = "${tasks.size} items",
                     trailing = {
-                        if (historyTasks.isNotEmpty()) {
+                        if (totalHistoryCount > 0) {
                             TextButton(
                                 onClick = onClearHistory,
                                 modifier = Modifier.testTag("clear_history_button")
@@ -199,28 +250,214 @@ fun QueueScreen(
                     }
                 }
 
-                if (historyTasks.isNotEmpty()) {
+                if (totalHistoryCount > 0) {
                     item {
-                        SectionHeader(title = "${stringResource(R.string.queue_history_header)} (${historyTasks.size})")
+                        SectionHeader(title = "${stringResource(R.string.queue_history_header)} (${filteredHistory.size})")
                     }
-                    items(historyTasks, key = { it.id }) { task ->
-                        HistoryTaskCard(
-                            task = task,
-                            onOpen = { onOpen(task) },
-                            onShare = { onShare(task) },
-                            onRetry = { onRetry(task) },
-                            onCopyError = { onCopyError(task) },
-                            onSendToBot = { onSendToBot(task.url) },
-                            onDeleteRequest = {
-                                alsoDeleteFile = false
-                                pendingDeleteTask = task
+
+                    item {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            OutlinedTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("queue_search_field"),
+                                singleLine = true,
+                                placeholder = {
+                                    Text(
+                                        text = "Search title, URL, or platform…",
+                                        style = MaterialTheme.typography.bodySmall
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (searchQuery.isNotBlank()) {
+                                        IconButton(onClick = { searchQuery = "" }) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Close,
+                                                contentDescription = "Clear search",
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                )
+                            )
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                StatusFilter.entries.forEach { filter ->
+                                    FilterChip(
+                                        selected = statusFilter == filter,
+                                        onClick = { statusFilter = filter },
+                                        label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
+                                        modifier = Modifier.testTag("queue_status_${filter.name.lowercase()}")
+                                    )
+                                }
+                                if (availablePlatforms.size > 1) {
+                                    availablePlatforms.forEach { platform ->
+                                        val selected = platformFilter == platform
+                                        FilterChip(
+                                            selected = selected,
+                                            onClick = { platformFilter = if (selected) null else platform },
+                                            label = { Text(platform, style = MaterialTheme.typography.labelMedium) },
+                                            modifier = Modifier.testTag("queue_platform_${platform.lowercase()}")
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
+                    }
+
+                    if (filteredHistory.isEmpty()) {
+                        item {
+                            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(16.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "No matching history items",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    TextButton(
+                                        onClick = {
+                                            searchQuery = ""
+                                            statusFilter = StatusFilter.ALL
+                                            platformFilter = null
+                                        }
+                                    ) {
+                                        Text("Reset filters")
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        items(filteredHistory, key = { it.id }) { task ->
+                            SwipeableHistoryTaskCard(
+                                task = task,
+                                onOpen = { onOpen(task) },
+                                onShare = { onShare(task) },
+                                onRetry = { onRetry(task) },
+                                onCopyError = { onCopyError(task) },
+                                onSendToBot = { onSendToBot(task.url) },
+                                onDeleteRequest = {
+                                    alsoDeleteFile = false
+                                    pendingDeleteTask = task
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableHistoryTaskCard(
+    task: DownloadTaskEntity,
+    onOpen: () -> Unit,
+    onShare: () -> Unit,
+    onRetry: () -> Unit,
+    onCopyError: () -> Unit,
+    onSendToBot: () -> Unit,
+    onDeleteRequest: () -> Unit
+) {
+    val isCompleted = task.parsedStatus == DownloadStatus.COMPLETED
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            when (value) {
+                SwipeToDismissBoxValue.EndToStart -> {
+                    onDeleteRequest()
+                    false
+                }
+                SwipeToDismissBoxValue.StartToEnd -> {
+                    if (isCompleted) onShare() else onRetry()
+                    false
+                }
+                SwipeToDismissBoxValue.Settled -> false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        backgroundContent = {
+            val direction = dismissState.dismissDirection
+            val bgColor by animateColorAsState(
+                targetValue = when (direction) {
+                    SwipeToDismissBoxValue.EndToStart -> StatusError.copy(alpha = 0.22f)
+                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    SwipeToDismissBoxValue.Settled -> Color.Transparent
+                },
+                label = "swipe_bg"
+            )
+            val alignment = when (direction) {
+                SwipeToDismissBoxValue.StartToEnd -> Alignment.CenterStart
+                else -> Alignment.CenterEnd
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = alignment
+            ) {
+                when (direction) {
+                    SwipeToDismissBoxValue.EndToStart -> Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = stringResource(R.string.action_delete),
+                        tint = StatusError
+                    )
+                    SwipeToDismissBoxValue.StartToEnd -> Icon(
+                        imageVector = if (isCompleted) Icons.Outlined.Share else Icons.Outlined.Refresh,
+                        contentDescription = if (isCompleted) {
+                            stringResource(R.string.action_share)
+                        } else {
+                            stringResource(R.string.action_retry)
+                        },
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    SwipeToDismissBoxValue.Settled -> Unit
+                }
+            }
+        },
+        content = {
+            HistoryTaskCard(
+                task = task,
+                onOpen = onOpen,
+                onShare = onShare,
+                onRetry = onRetry,
+                onCopyError = onCopyError,
+                onSendToBot = onSendToBot,
+                onDeleteRequest = onDeleteRequest
+            )
+        }
+    )
 }
 
 @Composable

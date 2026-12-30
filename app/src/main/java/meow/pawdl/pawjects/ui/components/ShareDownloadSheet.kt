@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.Button
@@ -19,6 +21,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -29,6 +32,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.ui.InfoFetchState
 import meow.pawdl.pawjects.ui.screens.MediaPreviewCard
 import meow.pawdl.pawjects.ui.theme.StatusError
@@ -39,14 +43,18 @@ import meow.pawdl.pawjects.util.UrlUtils
 fun ShareDownloadSheet(
     url: String,
     selectedPreset: FormatPreset,
+    selectedCustomFormat: ParsedMediaFormat?,
     infoState: InfoFetchState,
     onSelectPreset: (FormatPreset) -> Unit,
+    onSelectCustomFormat: (ParsedMediaFormat?) -> Unit,
     onDownload: () -> Unit,
     onSendToBot: (String) -> Unit,
     onShareToTelegram: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val ctaFormatLabel = selectedCustomFormat?.displayTitle ?: selectedPreset.label
+
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -55,6 +63,7 @@ fun ShareDownloadSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -80,7 +89,14 @@ fun ShareDownloadSheet(
 
             when (infoState) {
                 is InfoFetchState.Loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                is InfoFetchState.Loaded -> MediaPreviewCard(info = infoState.info)
+                is InfoFetchState.Loaded -> {
+                    MediaPreviewCard(info = infoState.info)
+                    AdvancedFormatsPicker(
+                        formats = infoState.info.formats,
+                        selectedFormat = selectedCustomFormat,
+                        onSelectFormat = onSelectCustomFormat
+                    )
+                }
                 is InfoFetchState.Error -> Text(
                     text = infoState.message,
                     style = MaterialTheme.typography.bodySmall,
@@ -105,7 +121,7 @@ fun ShareDownloadSheet(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("${stringResource(R.string.action_download)} · ${selectedPreset.label}")
+                Text("${stringResource(R.string.action_download)} · $ctaFormatLabel")
             }
 
             Row(
@@ -120,7 +136,7 @@ fun ShareDownloadSheet(
                     },
                     label = stringResource(R.string.action_send_bot)
                 )
-                androidx.compose.material3.TextButton(
+                TextButton(
                     onClick = {
                         onShareToTelegram(url)
                         onDismiss()

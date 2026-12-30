@@ -22,6 +22,7 @@ data class DownloadTaskEntity(
     val platform: String,
     val formatLabel: String,
     val formatPresetId: String,
+    val customFormatSelector: String? = null,
     val thumbnailUrl: String? = null,
     val status: String = DownloadStatus.QUEUED.name,
     val progress: Int = -1,

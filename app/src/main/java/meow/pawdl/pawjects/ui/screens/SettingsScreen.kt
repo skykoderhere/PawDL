@@ -4,7 +4,6 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -59,10 +59,12 @@ import meow.pawdl.pawjects.EngineInitState
 import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.data.preferences.CookieDomain
 import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
+import meow.pawdl.pawjects.data.preferences.FilenameTemplates
 import meow.pawdl.pawjects.data.preferences.JsRuntimeType
 import meow.pawdl.pawjects.data.preferences.PawDLSettings
 import meow.pawdl.pawjects.data.preferences.ThemeMode
 import meow.pawdl.pawjects.engine.CookieFileStatus
+import meow.pawdl.pawjects.ui.AppReleaseCheckUiState
 import meow.pawdl.pawjects.ui.EngineUpdateUiState
 import meow.pawdl.pawjects.ui.components.BrandMarkHeader
 import meow.pawdl.pawjects.ui.components.SectionHeader
@@ -77,13 +79,22 @@ fun SettingsScreen(
     settings: PawDLSettings,
     engineInitState: EngineInitState,
     updateState: EngineUpdateUiState,
+    appReleaseState: AppReleaseCheckUiState,
     cookieStatuses: Map<CookieDomain, CookieFileStatus>,
     onThemeModeChange: (ThemeMode) -> Unit,
     onAmoledChange: (Boolean) -> Unit,
     onDynamicColorChange: (Boolean) -> Unit,
     onUpdateChannelChange: (EngineUpdateChannel) -> Unit,
     onUpdateEngine: () -> Unit,
+    onCheckAppUpdate: () -> Unit,
     onRetryEngineInit: () -> Unit,
+    onAria2cChange: (Boolean) -> Unit,
+    onAutoRetryChange: (Boolean) -> Unit,
+    onFilenameTemplateChange: (String) -> Unit,
+    onEmbedMetadataChange: (Boolean) -> Unit,
+    onSubtitlesEnabledChange: (Boolean) -> Unit,
+    onSubtitleLanguageChange: (String) -> Unit,
+    onAutoFetchOnPasteChange: (Boolean) -> Unit,
     onJsRuntimeEnabledChange: (Boolean) -> Unit,
     onJsRuntimeTypeChange: (JsRuntimeType) -> Unit,
     onJsRuntimePathChange: (String) -> Unit,
@@ -108,6 +119,8 @@ fun SettingsScreen(
     }
 
     var jsPathDraft by remember(settings.jsRuntimePath) { mutableStateOf(settings.jsRuntimePath) }
+    var filenameDraft by remember(settings.filenameTemplate) { mutableStateOf(settings.filenameTemplate) }
+    var subLangDraft by remember(settings.subtitleLanguage) { mutableStateOf(settings.subtitleLanguage) }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -141,7 +154,7 @@ fun SettingsScreen(
                             Text("YoutubeDl-Boom 1.0.24", style = MaterialTheme.typography.titleSmall)
                             val versionText = when (engineInitState) {
                                 is EngineInitState.Ready ->
-                                    "yt-dlp ${settings.lastEngineVersion.ifBlank { engineInitState.version ?: "bundled" }} · FFmpeg bundled"
+                                    "yt-dlp ${settings.lastEngineVersion.ifBlank { engineInitState.version ?: "bundled" }} · FFmpeg + aria2c"
                                 is EngineInitState.Initializing -> "Initializing runtime…"
                                 is EngineInitState.Failed -> engineInitState.message
                             }
@@ -217,6 +230,124 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SwitchRow(
+                        title = "Enable aria2c acceleration",
+                        subtitle = "Multi-connection downloads using bundled aria2c",
+                        checked = settings.aria2cEnabled,
+                        onCheckedChange = onAria2cChange,
+                        testTag = "toggle_aria2c"
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SwitchRow(
+                        title = "Auto-retry on network drops",
+                        subtitle = "Up to 2 retries with backoff for transient errors",
+                        checked = settings.autoRetryEnabled,
+                        onCheckedChange = onAutoRetryChange,
+                        testTag = "toggle_auto_retry"
+                    )
+                }
+            }
+
+            // --- DOWNLOADS & POST-PROCESSING ---
+            SectionHeader(title = "Downloads & Post-Processing")
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SwitchRow(
+                        title = "Embed metadata & cover thumbnail",
+                        subtitle = "Tag title/artist and embed thumbnail via FFmpeg",
+                        checked = settings.embedMetadataAndThumbnail,
+                        onCheckedChange = onEmbedMetadataChange,
+                        testTag = "toggle_embed_metadata"
+                    )
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    SwitchRow(
+                        title = "Download & embed subtitles",
+                        subtitle = "Include manual or auto-generated captions on videos",
+                        checked = settings.subtitlesEnabled,
+                        onCheckedChange = onSubtitlesEnabledChange,
+                        testTag = "toggle_subtitles"
+                    )
+
+                    AnimatedVisibility(visible = settings.subtitlesEnabled) {
+                        OutlinedTextField(
+                            value = subLangDraft,
+                            onValueChange = {
+                                subLangDraft = it
+                                onSubtitleLanguageChange(it)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("subtitle_language_input"),
+                            singleLine = true,
+                            label = { Text("Subtitle language code") },
+                            placeholder = { Text("en, en.*, or all") },
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Filename template", style = MaterialTheme.typography.bodyLarge)
+                            if (filenameDraft != FilenameTemplates.DEFAULT) {
+                                TextButton(
+                                    onClick = {
+                                        filenameDraft = FilenameTemplates.DEFAULT
+                                        onFilenameTemplateChange(FilenameTemplates.DEFAULT)
+                                    }
+                                ) {
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilenameTemplates.PRESETS.forEach { (label, template) ->
+                                FilterChip(
+                                    selected = filenameDraft == template,
+                                    onClick = {
+                                        filenameDraft = template
+                                        onFilenameTemplateChange(template)
+                                    },
+                                    label = { Text(label, style = MaterialTheme.typography.labelMedium) }
+                                )
+                            }
+                        }
+                        OutlinedTextField(
+                            value = filenameDraft,
+                            onValueChange = {
+                                filenameDraft = it
+                                onFilenameTemplateChange(it)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("filename_template_input"),
+                            singleLine = true,
+                            label = { Text("yt-dlp output template") },
+                            shape = RoundedCornerShape(10.dp)
+                        )
+                    }
                 }
             }
 
@@ -275,6 +406,14 @@ fun SettingsScreen(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    SwitchRow(
+                        title = "Auto-fetch info on Paste",
+                        subtitle = "Run Fetch Info immediately after tapping Paste",
+                        checked = settings.autoFetchOnPaste,
+                        onCheckedChange = onAutoFetchOnPasteChange,
+                        testTag = "toggle_auto_fetch_paste"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     SwitchRow(
                         title = "Strip tracking parameters",
                         subtitle = "Remove igsh, si, utm_*, fbclid from links",
@@ -465,7 +604,7 @@ fun SettingsScreen(
                 }
             }
 
-            // --- ABOUT ---
+            // --- ABOUT & APP UPDATES ---
             SectionHeader(title = stringResource(R.string.settings_about_section))
             TonalPanel(modifier = Modifier.fillMaxWidth()) {
                 Column(
@@ -474,10 +613,89 @@ fun SettingsScreen(
                         .padding(12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = stringResource(R.string.about_org_line),
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.about_org_line),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                            Text(
+                                text = appReleaseState.message ?: "Installed: v${BuildConfig.VERSION_NAME}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (appReleaseState.isError) {
+                                    StatusError
+                                } else if (appReleaseState.availableRelease != null) {
+                                    StatusSuccess
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = onCheckAppUpdate,
+                            enabled = !appReleaseState.isChecking,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("check_app_update_button")
+                        ) {
+                            if (appReleaseState.isChecking) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text("Check APK")
+                            }
+                        }
+                    }
+
+                    appReleaseState.availableRelease?.let { release ->
+                        TonalPanel(
+                            borderColor = StatusSuccess.copy(alpha = 0.45f),
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "${release.name}${if (release.isPrerelease) " (pre-release)" else ""}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = StatusSuccess
+                                )
+                                if (release.notesPreview.isNotBlank()) {
+                                    Text(
+                                        text = release.notesPreview,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 4,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = { onOpenLink(release.preferredApkUrl ?: release.htmlUrl) },
+                                        modifier = Modifier.height(48.dp),
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Text(if (release.preferredApkUrl != null) "Download APK" else "Open Release")
+                                    }
+                                    if (release.preferredApkUrl != null) {
+                                        TextButton(onClick = { onOpenLink(release.htmlUrl) }) {
+                                            Text("Release notes")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     AboutLinkRow("Website", "pawjects.github.io") {
                         onOpenLink("https://pawjects.github.io")
                     }

@@ -64,8 +64,10 @@ import meow.pawdl.pawjects.EngineInitState
 import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.engine.FormatPreset
 import meow.pawdl.pawjects.engine.MediaPreviewInfo
+import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.ui.HomeUiState
 import meow.pawdl.pawjects.ui.InfoFetchState
+import meow.pawdl.pawjects.ui.components.AdvancedFormatsPicker
 import meow.pawdl.pawjects.ui.components.BotHandoffChip
 import meow.pawdl.pawjects.ui.components.BrandMarkHeader
 import meow.pawdl.pawjects.ui.components.FormatChipRow
@@ -88,6 +90,7 @@ fun HomeScreen(
     onDismissClipboardHint: () -> Unit,
     onFetchInfo: () -> Unit,
     onSelectPreset: (FormatPreset) -> Unit,
+    onSelectCustomFormat: (ParsedMediaFormat?) -> Unit,
     onDownload: () -> Unit,
     onSendToBot: (String) -> Unit,
     onShareToTelegram: (String) -> Unit,
@@ -97,6 +100,7 @@ fun HomeScreen(
     val focusManager = LocalFocusManager.current
     val detectedPlatform = UrlUtils.extractFirstUrl(state.urlInput)?.let { UrlUtils.detectPlatform(it) }
     val activeUrlForBot = UrlUtils.extractFirstUrl(state.urlInput) ?: state.detectedClipboardUrl
+    val ctaFormatLabel = state.selectedCustomFormat?.displayTitle ?: state.selectedPreset.label
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -124,7 +128,6 @@ fun HomeScreen(
                 }
             )
 
-            // Engine failure notice (graceful non-crashing banner, e.g., x86 emulator)
             AnimatedVisibility(visible = engineInitState is EngineInitState.Failed) {
                 val failed = engineInitState as? EngineInitState.Failed
                 TonalPanel(
@@ -168,7 +171,6 @@ fun HomeScreen(
                 }
             }
 
-            // Subtle non-intrusive clipboard detect chip
             AnimatedVisibility(
                 visible = state.detectedClipboardUrl != null,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(),
@@ -226,7 +228,6 @@ fun HomeScreen(
                 }
             }
 
-            // Compact URL input bar + Paste button
             TonalPanel(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
@@ -357,14 +358,21 @@ fun HomeScreen(
                 }
             }
 
-            // Inline media preview after getInfo()
+            // Inline media preview + expandable Advanced formats picker after getInfo()
             AnimatedVisibility(
                 visible = state.infoState is InfoFetchState.Loaded || state.infoState is InfoFetchState.Error,
                 enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(),
                 exit = fadeOut() + shrinkVertically()
             ) {
                 when (val infoState = state.infoState) {
-                    is InfoFetchState.Loaded -> MediaPreviewCard(info = infoState.info)
+                    is InfoFetchState.Loaded -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MediaPreviewCard(info = infoState.info)
+                        AdvancedFormatsPicker(
+                            formats = infoState.info.formats,
+                            selectedFormat = state.selectedCustomFormat,
+                            onSelectFormat = onSelectCustomFormat
+                        )
+                    }
                     is InfoFetchState.Error -> TonalPanel(
                         borderColor = StatusError.copy(alpha = 0.4f),
                         containerColor = MaterialTheme.colorScheme.errorContainer
@@ -402,21 +410,36 @@ fun HomeScreen(
                 }
             }
 
-            // Clean format chip selectors
+            // Clean quick format preset chips
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = "FORMAT",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (state.selectedCustomFormat != null) {
+                            "QUICK PRESETS (CUSTOM FORMAT ACTIVE)"
+                        } else {
+                            "FORMAT"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (state.selectedCustomFormat != null) {
+                        TextButton(onClick = { onSelectCustomFormat(null) }) {
+                            Text("Reset", style = MaterialTheme.typography.labelSmall)
+                        }
+                    }
+                }
                 FormatChipRow(
                     selectedPreset = state.selectedPreset,
                     onSelect = onSelectPreset
                 )
             }
 
-            // Primary Download CTA
             Button(
                 onClick = {
                     focusManager.clearFocus()
@@ -440,12 +463,11 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "${stringResource(R.string.action_download)} · ${state.selectedPreset.label}",
+                    text = "${stringResource(R.string.action_download)} · $ctaFormatLabel",
                     style = MaterialTheme.typography.labelLarge
                 )
             }
 
-            // Compact Telegram @PawDownloaderRobot handoff row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -453,9 +475,8 @@ fun HomeScreen(
             ) {
                 BotHandoffChip(
                     onClick = {
-                        val target = activeUrlForBot ?: "https://t.me/PawDownloaderRobot"
                         if (activeUrlForBot != null) {
-                            onSendToBot(target)
+                            onSendToBot(activeUrlForBot)
                         } else {
                             onSendToBot("")
                         }
@@ -493,7 +514,6 @@ fun HomeScreen(
                 }
             }
 
-            // Supported platforms factual strip
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
