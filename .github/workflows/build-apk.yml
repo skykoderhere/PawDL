@@ -134,6 +134,18 @@ jobs:
           fi
           echo "Committed and pushed $KEYSTORE_REL_PATH to $REF_NAME."
 
+      - name: Generate launcher and branding icons from branding/pawdl.png
+        run: |
+          set -euo pipefail
+          if [ ! -f "branding/pawdl.png" ] && [ ! -f "pawdl.png" ]; then
+            echo "::error::Missing source logo! Commit branding/pawdl.png (or pawdl.png at repo root) before building."
+            exit 1
+          fi
+          if ! python3 -c "import PIL" >/dev/null 2>&1; then
+            python3 -m pip install --quiet pillow
+          fi
+          python3 scripts/generate_icons.py
+
       - name: Build split release APKs
         env:
           KEYSTORE_PATH: ${{ github.workspace }}/${{ env.KEYSTORE_REL_PATH }}

@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -62,9 +63,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -886,32 +889,44 @@ fun SettingsScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "PawDL · by Pawjects",
-                                    style = MaterialTheme.typography.titleMedium
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.pawdl_logo_mark),
+                                    contentDescription = "PawDL logo",
+                                    colorFilter = ColorFilter.tint(MaterialTheme.colorScheme.onSurface),
+                                    modifier = Modifier.size(36.dp)
                                 )
-                                val releaseStatusText = when {
-                                    appReleaseState.isError && !expert -> "Couldn't check for updates"
-                                    appReleaseState.message != null -> appReleaseState.message
-                                    expert -> "Installed: v${BuildConfig.VERSION_NAME} · skykoderhere/PawDL"
-                                    else -> "Check GitHub for new releases"
-                                }
-                                Text(
-                                    text = releaseStatusText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = when {
-                                        appReleaseState.isError -> StatusError
-                                        appReleaseState.availableRelease != null -> StatusSuccess
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    }
-                                )
-                                if (expert) {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        text = "PawDL · by Pawjects",
+                                        style = MaterialTheme.typography.titleMedium
                                     )
+                                    val releaseStatusText = when {
+                                        appReleaseState.isError && !expert -> "Couldn't check for updates"
+                                        appReleaseState.message != null -> appReleaseState.message
+                                        expert -> "Installed: v${BuildConfig.VERSION_NAME} · skykoderhere/PawDL"
+                                        else -> "Check GitHub for new releases"
+                                    }
+                                    Text(
+                                        text = releaseStatusText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = when {
+                                            appReleaseState.isError -> StatusError
+                                            appReleaseState.availableRelease != null -> StatusSuccess
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
+                                    )
+                                    if (expert) {
+                                        Text(
+                                            text = "ABIs: ${Build.SUPPORTED_ABIS.joinToString(", ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
                             Spacer(Modifier.width(10.dp))

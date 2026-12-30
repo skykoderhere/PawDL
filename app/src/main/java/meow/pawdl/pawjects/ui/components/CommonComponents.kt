@@ -516,6 +516,7 @@ fun BotHandoffChip(
 fun BrandMarkHeader(
     title: String = "PawDL",
     subtitle: String? = null,
+    leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
@@ -526,6 +527,10 @@ fun BrandMarkHeader(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (leading != null) {
+                leading()
+                Spacer(Modifier.width(10.dp))
+            }
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
