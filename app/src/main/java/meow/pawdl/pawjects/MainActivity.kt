@@ -156,6 +156,10 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     val appReleaseState by viewModel.appReleaseState.collectAsStateWithLifecycle()
     val cookieStatuses by viewModel.cookieStatuses.collectAsStateWithLifecycle()
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+    val shareFileState by viewModel.shareFileState.collectAsStateWithLifecycle()
+    val shareCacheSizeBytes by viewModel.shareCacheSizeBytes.collectAsStateWithLifecycle()
+    val pendingShareIntent by viewModel.pendingShareIntent.collectAsStateWithLifecycle()
+    val previewPauseSignal by viewModel.previewPauseSignal.collectAsStateWithLifecycle()
 
     val activeCount = remember(tasks) { tasks.count { it.parsedStatus.isActive } }
     var currentRoute by rememberSaveable { mutableStateOf(PawDLRoutes.HOME) }
@@ -200,6 +204,19 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
         val msg = snackbarMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.consumeSnackbar()
+    }
+
+    LaunchedEffect(pendingShareIntent) {
+        val chooser = pendingShareIntent ?: return@LaunchedEffect
+        runCatching { context.startActivity(chooser) }
+            .onFailure { viewModel.showMessage("No app available to share this file") }
+        viewModel.consumePendingShareIntent()
+    }
+
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == PawDLRoutes.SETTINGS) {
+            viewModel.refreshShareCacheSize()
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -287,7 +304,13 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                         PawDLRoutes.HOME -> HomeScreen(
                             state = homeState,
                             engineInitState = engineInitState,
+                            shareFileState = shareFileState,
                             expertMode = settings.expertMode,
+                            autoPlayPastedLinks = settings.autoPlayPastedLinks,
+                            autoFetchOnPaste = settings.autoFetchOnPaste,
+                            startPreviewMuted = settings.startPreviewMuted,
+                            isActiveScreen = currentRoute == PawDLRoutes.HOME,
+                            previewPauseSignal = previewPauseSignal,
                             onUrlChange = viewModel::onUrlInputChange,
                             onPaste = viewModel::pasteIntoInput,
                             onClearUrl = viewModel::clearUrlInput,
@@ -301,6 +324,8 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                                     viewModel.startDownloadFromHome()
                                 }
                             },
+                            onShareFile = viewModel::shareFileFromHome,
+                            onCancelShareFile = viewModel::cancelShareFile,
                             onSendToBot = viewModel::sendToBot,
                             onShareToTelegram = viewModel::shareToTelegram,
                             onRetryEngineInit = viewModel::retryEngineInit,
@@ -330,6 +355,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             updateState = updateState,
                             appReleaseState = appReleaseState,
                             cookieStatuses = cookieStatuses,
+                            shareCacheSizeBytes = shareCacheSizeBytes,
                             onExpertModeChange = viewModel::setExpertMode,
                             onThemeModeChange = viewModel::setThemeMode,
                             onAmoledChange = viewModel::setAmoledBlack,
@@ -343,12 +369,15 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onAutoRetryChange = viewModel::setAutoRetryEnabled,
                             onFilenameTemplateChange = viewModel::setFilenameTemplate,
                             onSplitSubfoldersChange = viewModel::setSplitAudioVideoSubfolders,
+                            onClearShareCache = viewModel::clearShareCache,
                             onDefaultPresetChange = viewModel::setDefaultFormatPreset,
                             onEmbedMetadataChange = viewModel::setEmbedMetadataAndThumbnail,
                             onSubtitlesEnabledChange = viewModel::setSubtitlesEnabled,
                             onSubtitleLanguageChange = viewModel::setSubtitleLanguage,
                             onClipboardAutoDetectChange = viewModel::setClipboardAutoDetect,
                             onAutoFetchOnPasteChange = viewModel::setAutoFetchOnPaste,
+                            onAutoPlayPastedLinksChange = viewModel::setAutoPlayPastedLinks,
+                            onStartPreviewMutedChange = viewModel::setStartPreviewMuted,
                             onCustomCommandFlagsChange = viewModel::setCustomCommandFlags,
                             onJsRuntimeEnabledChange = viewModel::setJsRuntimeEnabled,
                             onJsRuntimeTypeChange = viewModel::setJsRuntimeType,

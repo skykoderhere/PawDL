@@ -6,9 +6,13 @@ import android.app.NotificationManager
 import android.os.Build
 import android.util.Log
 import com.farimarwat.library.YoutubeDL
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import meow.pawdl.pawjects.data.local.PawDLDatabase
 import meow.pawdl.pawjects.data.preferences.SettingsRepository
 import meow.pawdl.pawjects.data.repository.DownloadRepository
@@ -16,6 +20,7 @@ import meow.pawdl.pawjects.engine.CookieStore
 import meow.pawdl.pawjects.engine.YoutubeDlEngine
 import meow.pawdl.pawjects.service.DownloadNotifications
 import meow.pawdl.pawjects.storage.MediaExporter
+import meow.pawdl.pawjects.storage.ShareCacheManager
 
 sealed interface EngineInitState {
     data object Initializing : EngineInitState
@@ -33,12 +38,15 @@ class AppContainer(application: Application) {
     val settingsRepository: SettingsRepository = SettingsRepository(application)
     val cookieStore: CookieStore = CookieStore(application)
     val mediaExporter: MediaExporter = MediaExporter(application)
+    val shareCacheManager: ShareCacheManager = ShareCacheManager(application)
     val engine: YoutubeDlEngine = YoutubeDlEngine(application, cookieStore)
 }
 
 class PawDLApplication : Application() {
     lateinit var container: AppContainer
         private set
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _engineInitState = MutableStateFlow<EngineInitState>(EngineInitState.Initializing)
     val engineInitState: StateFlow<EngineInitState> = _engineInitState.asStateFlow()
@@ -47,6 +55,7 @@ class PawDLApplication : Application() {
         super.onCreate()
         container = AppContainer(this)
         createNotificationChannels()
+        appScope.launch { container.shareCacheManager.cleanupStaleFiles() }
         initializeMediaEngine()
     }
 

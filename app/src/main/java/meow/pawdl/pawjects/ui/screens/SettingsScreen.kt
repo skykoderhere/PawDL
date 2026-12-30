@@ -96,6 +96,7 @@ fun SettingsScreen(
     updateState: EngineUpdateUiState,
     appReleaseState: AppReleaseCheckUiState,
     cookieStatuses: Map<CookieDomain, CookieFileStatus>,
+    shareCacheSizeBytes: Long,
     onExpertModeChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onAmoledChange: (Boolean) -> Unit,
@@ -109,12 +110,15 @@ fun SettingsScreen(
     onAutoRetryChange: (Boolean) -> Unit,
     onFilenameTemplateChange: (String) -> Unit,
     onSplitSubfoldersChange: (Boolean) -> Unit,
+    onClearShareCache: () -> Unit,
     onDefaultPresetChange: (FormatPreset) -> Unit,
     onEmbedMetadataChange: (Boolean) -> Unit,
     onSubtitlesEnabledChange: (Boolean) -> Unit,
     onSubtitleLanguageChange: (String) -> Unit,
     onClipboardAutoDetectChange: (Boolean) -> Unit,
     onAutoFetchOnPasteChange: (Boolean) -> Unit,
+    onAutoPlayPastedLinksChange: (Boolean) -> Unit,
+    onStartPreviewMutedChange: (Boolean) -> Unit,
     onCustomCommandFlagsChange: (String) -> Unit,
     onJsRuntimeEnabledChange: (Boolean) -> Unit,
     onJsRuntimeTypeChange: (JsRuntimeType) -> Unit,
@@ -227,8 +231,10 @@ fun SettingsScreen(
                         )
                         SettingsPage.DIRECTORY -> DirectorySettingsPage(
                             settings = settings,
+                            shareCacheSizeBytes = shareCacheSizeBytes,
                             onSplitSubfoldersChange = onSplitSubfoldersChange,
-                            onFilenameTemplateChange = onFilenameTemplateChange
+                            onFilenameTemplateChange = onFilenameTemplateChange,
+                            onClearShareCache = onClearShareCache
                         )
                         SettingsPage.FORMAT -> FormatSettingsPage(
                             settings = settings,
@@ -265,6 +271,8 @@ fun SettingsScreen(
                             settings = settings,
                             onClipboardAutoDetectChange = onClipboardAutoDetectChange,
                             onAutoFetchOnPasteChange = onAutoFetchOnPasteChange,
+                            onAutoPlayPastedLinksChange = onAutoPlayPastedLinksChange,
+                            onStartPreviewMutedChange = onStartPreviewMutedChange,
                             onDefaultBotFallbackChange = onDefaultBotFallbackChange
                         )
                         SettingsPage.ABOUT -> AboutSettingsPage(

@@ -75,6 +75,7 @@ import meow.pawdl.pawjects.data.preferences.PawDLSettings
 import meow.pawdl.pawjects.data.preferences.ThemeMode
 import meow.pawdl.pawjects.engine.CookieFileStatus
 import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.engine.YoutubeDlEngine
 import meow.pawdl.pawjects.ui.AppReleaseCheckUiState
 import meow.pawdl.pawjects.ui.EngineUpdateUiState
@@ -362,8 +363,10 @@ internal fun GeneralSettingsPage(
 @Composable
 internal fun DirectorySettingsPage(
     settings: PawDLSettings,
+    shareCacheSizeBytes: Long,
     onSplitSubfoldersChange: (Boolean) -> Unit,
-    onFilenameTemplateChange: (String) -> Unit
+    onFilenameTemplateChange: (String) -> Unit,
+    onClearShareCache: () -> Unit
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -376,7 +379,7 @@ internal fun DirectorySettingsPage(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        GroupedSurfaceItem(index = 0, count = 2) {
+        GroupedSurfaceItem(index = 0, count = 3) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -416,7 +419,7 @@ internal fun DirectorySettingsPage(
             }
         }
 
-        GroupedSurfaceItem(index = 1, count = 2) {
+        GroupedSurfaceItem(index = 1, count = 3) {
             SettingsSwitchRow(
                 title = "Sort into Audio & Video folders",
                 subtitle = "Keep audio files in PawDL/Audio and videos in PawDL/Video",
@@ -424,6 +427,42 @@ internal fun DirectorySettingsPage(
                 onCheckedChange = onSplitSubfoldersChange,
                 testTag = "toggle_split_subfolders"
             )
+        }
+
+        GroupedSurfaceItem(index = 2, count = 3) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text("Share cache", style = MaterialTheme.typography.titleSmall)
+                    val formatted = ParsedMediaFormat.formatBytes(shareCacheSizeBytes) ?: "0 KB"
+                    Text(
+                        text = "$formatted temporary files (auto-cleared after 24h)",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                ExpressiveTonalButton(
+                    onClick = onClearShareCache,
+                    enabled = shareCacheSizeBytes > 0L,
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("clear_share_cache_button"),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                ) {
+                    Icon(
+                        imageVector = PawDLIcons.CleaningServices,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text("Clear", style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
 
         GroupedSurfaceItem(index = 0, count = 1) {
@@ -1067,6 +1106,8 @@ internal fun InterfaceSettingsPage(
     settings: PawDLSettings,
     onClipboardAutoDetectChange: (Boolean) -> Unit,
     onAutoFetchOnPasteChange: (Boolean) -> Unit,
+    onAutoPlayPastedLinksChange: (Boolean) -> Unit,
+    onStartPreviewMutedChange: (Boolean) -> Unit,
     onDefaultBotFallbackChange: (Boolean) -> Unit
 ) {
     Column(
@@ -1075,7 +1116,7 @@ internal fun InterfaceSettingsPage(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        GroupedSurfaceItem(index = 0, count = 3) {
+        GroupedSurfaceItem(index = 0, count = 5) {
             SettingsSwitchRow(
                 title = "Detect copied links",
                 subtitle = "Suggest clipboard URLs on Home",
@@ -1084,7 +1125,7 @@ internal fun InterfaceSettingsPage(
                 testTag = "toggle_clipboard_detect"
             )
         }
-        GroupedSurfaceItem(index = 1, count = 3) {
+        GroupedSurfaceItem(index = 1, count = 5) {
             SettingsSwitchRow(
                 title = "Auto-fetch on paste",
                 subtitle = "Load info right after pasting",
@@ -1093,7 +1134,25 @@ internal fun InterfaceSettingsPage(
                 testTag = "toggle_auto_fetch_paste"
             )
         }
-        GroupedSurfaceItem(index = 2, count = 3) {
+        GroupedSurfaceItem(index = 2, count = 5) {
+            SettingsSwitchRow(
+                title = "Auto-play pasted links",
+                subtitle = "Start inline preview when pasting a video URL",
+                checked = settings.autoPlayPastedLinks,
+                onCheckedChange = onAutoPlayPastedLinksChange,
+                testTag = "toggle_autoplay_pasted"
+            )
+        }
+        GroupedSurfaceItem(index = 3, count = 5) {
+            SettingsSwitchRow(
+                title = "Start preview muted",
+                subtitle = "Keep inline previews silent until unmuted",
+                checked = settings.startPreviewMuted,
+                onCheckedChange = onStartPreviewMutedChange,
+                testTag = "toggle_start_preview_muted"
+            )
+        }
+        GroupedSurfaceItem(index = 4, count = 5) {
             SettingsSwitchRow(
                 title = "Bot fallback",
                 subtitle = "Instagram & PawGram only",

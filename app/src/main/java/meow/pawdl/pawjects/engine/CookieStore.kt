@@ -92,6 +92,38 @@ class CookieStore(private val context: Context) {
         return file.takeIf { it.exists() && it.length() > 0L }
     }
 
+    /**
+     * Builds an HTTP Cookie header string from the active Netscape cookies.txt
+     * file ONLY when Expert mode and per-domain cookies are enabled.
+     */
+    fun buildCookieHeaderForUrl(url: String, settings: PawDLSettings): String? {
+        if (!settings.expertMode) return null
+        val file = resolveCookieFileForUrl(url, settings) ?: return null
+        val targetHost = UrlUtils.extractHost(url) ?: return null
+        val nowSeconds = System.currentTimeMillis() / 1000L
+
+        return runCatching {
+            val pairs = mutableListOf<String>()
+            file.forEachLine { rawLine ->
+                val line = rawLine.trim()
+                if (line.isEmpty() || (line.startsWith("#") && !line.startsWith("#HttpOnly_"))) return@forEachLine
+                val clean = line.removePrefix("#HttpOnly_")
+                val parts = clean.split('\t')
+                if (parts.size < 7) return@forEachLine
+                val cookieDomain = parts[0].trim().lowercase().removePrefix(".")
+                val expires = parts[4].trim().toLongOrNull() ?: 0L
+                val name = parts[5].trim()
+                val value = parts[6].trim()
+                if (name.isEmpty()) return@forEachLine
+                if (expires in 1..nowSeconds) return@forEachLine
+                if (targetHost == cookieDomain || targetHost.endsWith(".$cookieDomain")) {
+                    pairs.add("$name=$value")
+                }
+            }
+            pairs.joinToString("; ").takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
     companion object {
         private const val COOKIES_DIR_NAME = "cookies"
     }

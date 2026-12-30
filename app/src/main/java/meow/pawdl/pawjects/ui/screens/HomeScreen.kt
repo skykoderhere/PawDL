@@ -50,10 +50,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,13 +82,16 @@ import meow.pawdl.pawjects.engine.MediaPreviewInfo
 import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.ui.HomeUiState
 import meow.pawdl.pawjects.ui.InfoFetchState
+import meow.pawdl.pawjects.ui.ShareFileUiState
 import meow.pawdl.pawjects.ui.components.AdvancedFormatsPicker
 import meow.pawdl.pawjects.ui.components.BotHandoffChip
 import meow.pawdl.pawjects.ui.components.BrandMarkHeader
 import meow.pawdl.pawjects.ui.components.ExpressiveButton
 import meow.pawdl.pawjects.ui.components.ExpressiveTonalButton
 import meow.pawdl.pawjects.ui.components.FormatChipRow
+import meow.pawdl.pawjects.ui.components.InlinePreviewPlayer
 import meow.pawdl.pawjects.ui.components.PlatformTag
+import meow.pawdl.pawjects.ui.components.PreviewFallbackBanner
 import meow.pawdl.pawjects.ui.components.SectionHeader
 import meow.pawdl.pawjects.ui.components.StatusPill
 import meow.pawdl.pawjects.ui.components.TonalPanel
@@ -100,7 +105,13 @@ import meow.pawdl.pawjects.util.UrlUtils
 fun HomeScreen(
     state: HomeUiState,
     engineInitState: EngineInitState,
+    shareFileState: ShareFileUiState,
     expertMode: Boolean,
+    autoPlayPastedLinks: Boolean,
+    autoFetchOnPaste: Boolean,
+    startPreviewMuted: Boolean,
+    isActiveScreen: Boolean,
+    previewPauseSignal: Int,
     onUrlChange: (String) -> Unit,
     onPaste: () -> Unit,
     onClearUrl: () -> Unit,
@@ -110,6 +121,8 @@ fun HomeScreen(
     onSelectPreset: (FormatPreset) -> Unit,
     onSelectCustomFormat: (ParsedMediaFormat?) -> Unit,
     onDownload: () -> Unit,
+    onShareFile: () -> Unit,
+    onCancelShareFile: () -> Unit,
     onSendToBot: (String) -> Unit,
     onShareToTelegram: (String) -> Unit,
     onRetryEngineInit: () -> Unit,
@@ -127,6 +140,44 @@ fun HomeScreen(
         state.selectedPreset.label
     }
     var showErrorDetails by remember { mutableStateOf(false) }
+    var previousInput by remember { mutableStateOf(state.urlInput) }
+    var pendingPastedUrl by remember { mutableStateOf<String?>(null) }
+    var lastAutoFetchedUrl by remember { mutableStateOf<String?>(null) }
+
+    // Detect pasted multi-char URL jump inside the TextField (debounced 350ms, schema-filtered)
+    LaunchedEffect(state.urlInput) {
+        val current = state.urlInput
+        val prev = previousInput
+        previousInput = current
+        if (current.isBlank()) {
+            pendingPastedUrl = null
+            lastAutoFetchedUrl = null
+            return@LaunchedEffect
+        }
+        val lengthJump = current.length - prev.length
+        if ((autoPlayPastedLinks || autoFetchOnPaste) && lengthJump >= 10) {
+            val validUrl = UrlUtils.extractFirstUrl(current)
+            if (validUrl != null && validUrl != lastAutoFetchedUrl) {
+                pendingPastedUrl = validUrl
+            }
+        }
+    }
+
+    LaunchedEffect(pendingPastedUrl, state.infoState) {
+        val candidate = pendingPastedUrl ?: return@LaunchedEffect
+        if (state.infoState is InfoFetchState.Loading ||
+            (state.infoState is InfoFetchState.Loaded && state.infoState.info.url == candidate)
+        ) {
+            pendingPastedUrl = null
+            return@LaunchedEffect
+        }
+        delay(350L)
+        if (UrlUtils.extractFirstUrl(state.urlInput) == candidate && candidate != lastAutoFetchedUrl) {
+            lastAutoFetchedUrl = candidate
+            pendingPastedUrl = null
+            onFetchInfo()
+        }
+    }
 
     Box(
         modifier = modifier.fillMaxSize(),
@@ -515,7 +566,14 @@ fun HomeScreen(
             ) {
                 when (val infoState = state.infoState) {
                     is InfoFetchState.Loaded -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MediaPreviewCard(info = infoState.info, expertMode = expertMode)
+                        MediaPreviewCard(
+                            info = infoState.info,
+                            expertMode = expertMode,
+                            autoPlay = autoPlayPastedLinks,
+                            startMuted = startPreviewMuted,
+                            isActiveScreen = isActiveScreen,
+                            pauseSignal = previewPauseSignal
+                        )
                         AnimatedVisibility(
                             visible = expertMode,
                             enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
@@ -595,29 +653,99 @@ fun HomeScreen(
                 )
             }
 
-            // Primary Download CTA
-            ExpressiveButton(
-                onClick = {
-                    focusManager.clearFocus()
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    onDownload()
-                },
-                enabled = state.urlInput.isNotBlank(),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("download_primary_button")
+            // Primary Download + Share file (cache-only) row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Download,
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${stringResource(R.string.action_download)} · $ctaFormatLabel",
-                    style = MaterialTheme.typography.labelLarge
-                )
+                ExpressiveButton(
+                    onClick = {
+                        focusManager.clearFocus()
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onDownload()
+                    },
+                    enabled = state.urlInput.isNotBlank(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(54.dp)
+                        .testTag("download_primary_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Download,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${stringResource(R.string.action_download)} · $ctaFormatLabel",
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                when (shareFileState) {
+                    is ShareFileUiState.Preparing -> ExpressiveTonalButton(
+                        onClick = onCancelShareFile,
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("cancel_share_file_button"),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                    ) {
+                        if (shareFileState.percent >= 0) {
+                            CircularProgressIndicator(
+                                progress = { shareFileState.percent / 100f },
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        val label = if (shareFileState.percent >= 0) {
+                            "${shareFileState.percent}% · Cancel"
+                        } else {
+                            "Cancel"
+                        }
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontFeatureSettings = "tnum"
+                            ),
+                            maxLines = 1
+                        )
+                    }
+                    else -> ExpressiveTonalButton(
+                        onClick = {
+                            focusManager.clearFocus()
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onShareFile()
+                        },
+                        enabled = state.urlInput.isNotBlank(),
+                        modifier = Modifier
+                            .height(54.dp)
+                            .testTag("share_file_button"),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Share file",
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
 
             // Telegram Bot handoff row (Instagram & PawGram only; never reads clipboard)
@@ -681,19 +809,31 @@ fun HomeScreen(
 fun MediaPreviewCard(
     info: MediaPreviewInfo,
     expertMode: Boolean,
+    autoPlay: Boolean = true,
+    startMuted: Boolean = false,
+    isActiveScreen: Boolean = true,
+    pauseSignal: Int = 0,
     modifier: Modifier = Modifier
 ) {
     TonalPanel(modifier = modifier.fillMaxWidth()) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            if (!info.thumbnailUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = info.thumbnailUrl,
-                    contentDescription = info.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+            val stream = info.streamSource
+            if (stream != null) {
+                InlinePreviewPlayer(
+                    streamSource = stream,
+                    thumbnailUrl = info.thumbnailUrl,
+                    title = info.title,
+                    initialWidth = info.width,
+                    initialHeight = info.height,
+                    autoPlay = autoPlay,
+                    startMuted = startMuted,
+                    isActiveScreen = isActiveScreen,
+                    pauseSignal = pauseSignal
+                )
+            } else {
+                PreviewFallbackBanner(
+                    thumbnailUrl = info.thumbnailUrl,
+                    title = info.title
                 )
             }
             Column(

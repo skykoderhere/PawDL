@@ -6,6 +6,7 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -69,6 +70,16 @@ data class AppReleaseCheckUiState(
     val availableRelease: AppReleaseInfo? = null
 )
 
+sealed interface ShareFileUiState {
+    data object Idle : ShareFileUiState
+    data class Preparing(
+        val taskId: String,
+        val percent: Int = -1,
+        val speedText: String? = null
+    ) : ShareFileUiState
+    data class Error(val message: String) : ShareFileUiState
+}
+
 class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     private val app = application as PawDLApplication
     private val container = app.container
@@ -102,6 +113,21 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+    private val _shareFileState = MutableStateFlow<ShareFileUiState>(ShareFileUiState.Idle)
+    val shareFileState: StateFlow<ShareFileUiState> = _shareFileState.asStateFlow()
+
+    private val _shareCacheSizeBytes = MutableStateFlow(0L)
+    val shareCacheSizeBytes: StateFlow<Long> = _shareCacheSizeBytes.asStateFlow()
+
+    private val _pendingShareIntent = MutableStateFlow<Intent?>(null)
+    val pendingShareIntent: StateFlow<Intent?> = _pendingShareIntent.asStateFlow()
+
+    private val _previewPauseSignal = MutableStateFlow(0)
+    val previewPauseSignal: StateFlow<Int> = _previewPauseSignal.asStateFlow()
+
+    private var shareFileJob: Job? = null
+    private var activeShareProcessId: String? = null
+    private var activeShareTaskId: String? = null
     private var lastDismissedClipboardUrl: String? = null
 
     init {
@@ -113,7 +139,12 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
                 selectedPreset = savedPreset,
                 shareSheetPreset = savedPreset
             )
+            refreshShareCacheSize()
         }
+    }
+
+    fun consumePendingShareIntent() {
+        _pendingShareIntent.value = null
     }
 
     fun consumeSnackbar() {
@@ -150,14 +181,15 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     fun useClipboardUrl() {
         val url = _homeState.value.detectedClipboardUrl ?: return
         viewModelScope.launch {
-            val autoFetch = container.settingsRepository.current().autoFetchOnPaste
+            val currentSettings = container.settingsRepository.current()
+            val shouldFetch = currentSettings.autoFetchOnPaste || currentSettings.autoPlayPastedLinks
             _homeState.value = _homeState.value.copy(
                 urlInput = url,
                 detectedClipboardUrl = null,
                 selectedCustomFormat = null,
                 infoState = InfoFetchState.Idle
             )
-            if (autoFetch) {
+            if (shouldFetch) {
                 fetchInfo(url)
             }
         }
@@ -182,7 +214,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
                     selectedCustomFormat = null,
                     infoState = InfoFetchState.Idle
                 )
-                if (currentSettings.autoFetchOnPaste) {
+                if (currentSettings.autoFetchOnPaste || currentSettings.autoPlayPastedLinks) {
                     fetchInfo(pasted)
                 } else {
                     showMessage(app.getString(R.string.toast_link_pasted))
@@ -199,6 +231,9 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             selectedCustomFormat = null,
             infoState = InfoFetchState.Idle
         )
+        if (_shareFileState.value is ShareFileUiState.Error) {
+            _shareFileState.value = ShareFileUiState.Idle
+        }
     }
 
     fun selectPreset(preset: FormatPreset) {
@@ -324,6 +359,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun startDownloadFromHome() {
+        _previewPauseSignal.value = _previewPauseSignal.value + 1
         val state = _homeState.value
         enqueueDownload(
             rawUrl = state.urlInput,
@@ -331,6 +367,137 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             customFormat = state.selectedCustomFormat,
             preview = (state.infoState as? InfoFetchState.Loaded)?.info
         )
+    }
+
+    /**
+     * Downloads/muxes directly into private cacheDir/pawdl_share/<taskId>/
+     * without touching MediaStore, Downloads/PawDL, or MediaScannerConnection,
+     * then emits a FileProvider ACTION_SEND chooser intent.
+     */
+    fun shareFileFromHome() {
+        if (shareFileJob?.isActive == true) return
+        val state = _homeState.value
+        val rawUrl = state.urlInput
+        val preset = state.selectedPreset
+        val customFormat = state.selectedCustomFormat
+
+        _previewPauseSignal.value = _previewPauseSignal.value + 1
+
+        shareFileJob = viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            val cleaned = UrlUtils.prepareUrl(rawUrl, currentSettings.stripTrackingParams)
+            if (cleaned == null) {
+                showMessage("Enter a valid http(s) URL")
+                return@launch
+            }
+            if (engineInitState.value !is EngineInitState.Ready) {
+                _shareFileState.value = ShareFileUiState.Error("Couldn't start downloader.")
+                showMessage("Couldn't start downloader.")
+                return@launch
+            }
+
+            container.shareCacheManager.cleanupStaleFiles()
+            val taskId = "share_${UUID.randomUUID()}"
+            val processId = "pawdl_$taskId"
+            activeShareTaskId = taskId
+            activeShareProcessId = processId
+            val targetDir = container.shareCacheManager.getTaskCacheDir(taskId)
+            _shareFileState.value = ShareFileUiState.Preparing(taskId = taskId, percent = -1)
+
+            try {
+                val result = container.engine.downloadToStagingDir(
+                    url = cleaned,
+                    preset = preset,
+                    customFormatSelector = customFormat?.selectorExpression,
+                    stagingDir = targetDir,
+                    settings = currentSettings,
+                    processId = processId,
+                    onProcessStarted = { startedId ->
+                        activeShareProcessId = startedId
+                    },
+                    onProgress = { progress ->
+                        if (activeShareTaskId == taskId) {
+                            _shareFileState.value = ShareFileUiState.Preparing(
+                                taskId = taskId,
+                                percent = progress.percent,
+                                speedText = progress.speedText
+                            )
+                        }
+                    }
+                )
+
+                if (result.isFailure) {
+                    container.shareCacheManager.cleanupTaskDir(taskId)
+                    val msg = result.exceptionOrNull()?.message?.takeIf { it.isNotBlank() }
+                        ?: "Failed to prepare file"
+                    _shareFileState.value = ShareFileUiState.Error(msg)
+                    showMessage(if (currentSettings.expertMode) msg else "Couldn't prepare video to share")
+                    return@launch
+                }
+
+                val outputFile = container.shareCacheManager.findPrimaryOutputFile(targetDir)
+                if (outputFile == null) {
+                    container.shareCacheManager.cleanupTaskDir(taskId)
+                    _shareFileState.value = ShareFileUiState.Error("No output file produced")
+                    showMessage("Couldn't prepare video to share")
+                    return@launch
+                }
+
+                // Do NOT delete outputFile immediately so WhatsApp/Telegram can read the URI
+                val shareIntent = container.shareCacheManager.buildShareIntent(outputFile)
+                _shareFileState.value = ShareFileUiState.Idle
+                refreshShareCacheSize()
+                _pendingShareIntent.value = shareIntent
+            } catch (t: Throwable) {
+                container.shareCacheManager.cleanupTaskDir(taskId)
+                if (t !is kotlinx.coroutines.CancellationException) {
+                    _shareFileState.value = ShareFileUiState.Error(t.message ?: "Share failed")
+                    showMessage("Couldn't prepare video to share")
+                } else {
+                    _shareFileState.value = ShareFileUiState.Idle
+                }
+            } finally {
+                if (activeShareTaskId == taskId) {
+                    activeShareTaskId = null
+                    activeShareProcessId = null
+                }
+                refreshShareCacheSize()
+            }
+        }
+    }
+
+    fun cancelShareFile() {
+        val processId = activeShareProcessId
+        val taskId = activeShareTaskId
+        shareFileJob?.cancel()
+        shareFileJob = null
+        if (!processId.isNullOrBlank()) {
+            container.engine.cancelProcess(processId)
+        }
+        if (!taskId.isNullOrBlank()) {
+            viewModelScope.launch {
+                container.shareCacheManager.cleanupTaskDir(taskId)
+                refreshShareCacheSize()
+            }
+        }
+        activeShareProcessId = null
+        activeShareTaskId = null
+        _shareFileState.value = ShareFileUiState.Idle
+    }
+
+    fun refreshShareCacheSize() {
+        viewModelScope.launch {
+            _shareCacheSizeBytes.value = container.shareCacheManager.getCacheSizeBytes()
+        }
+    }
+
+    fun clearShareCache() {
+        viewModelScope.launch {
+            val freed = container.shareCacheManager.clearAll()
+            _shareCacheSizeBytes.value = container.shareCacheManager.getCacheSizeBytes()
+            val label = ParsedMediaFormat.formatBytes(freed) ?: "0 KB"
+            showMessage("Cleared share cache ($label)")
+        }
     }
 
     fun startDownloadFromShareSheet() {
@@ -680,5 +847,13 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setCustomCommandFlags(flags: String) {
         viewModelScope.launch { container.settingsRepository.setCustomCommandFlags(flags) }
+    }
+
+    fun setAutoPlayPastedLinks(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAutoPlayPastedLinks(enabled) }
+    }
+
+    fun setStartPreviewMuted(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setStartPreviewMuted(enabled) }
     }
 }

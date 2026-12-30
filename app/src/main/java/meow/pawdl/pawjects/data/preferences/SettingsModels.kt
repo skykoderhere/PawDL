@@ -81,5 +81,7 @@ data class PawDLSettings(
     val defaultFormatPresetId: String = "best_video",
     val splitAudioVideoSubfolders: Boolean = false,
     val clipboardAutoDetect: Boolean = true,
-    val customCommandFlags: String = ""
+    val customCommandFlags: String = "",
+    val autoPlayPastedLinks: Boolean = true,
+    val startPreviewMuted: Boolean = false
 )

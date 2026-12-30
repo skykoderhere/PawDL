@@ -4,6 +4,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
@@ -12,6 +14,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
@@ -31,6 +34,8 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sd
 import androidx.compose.material.icons.rounded.Search
@@ -94,6 +99,11 @@ object PawDLIcons {
     val Tune: ImageVector = Icons.Rounded.Tune
     val UploadFile: ImageVector = Icons.Rounded.UploadFile
     val WarningAmber: ImageVector = Icons.Rounded.WarningAmber
+    val PlayArrow: ImageVector = Icons.Rounded.PlayArrow
+    val Pause: ImageVector = Icons.Rounded.Pause
+    val VolumeUp: ImageVector = Icons.AutoMirrored.Rounded.VolumeUp
+    val VolumeOff: ImageVector = Icons.AutoMirrored.Rounded.VolumeOff
+    val CleaningServices: ImageVector = Icons.Rounded.CleaningServices
 
     // Format presets
     val AutoAwesome: ImageVector = Icons.Rounded.AutoAwesome

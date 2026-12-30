@@ -1,0 +1,294 @@
+name: Stable Release PawDL APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_tag:
+        description: "Stable release tag (e.g. v1.0.0; digits only after v, no pre-release suffix)"
+        required: true
+        type: string
+      release_notes:
+        description: "Optional release notes appended to the GitHub Release body."
+        required: false
+        type: string
+        default: ""
+      update_app_version:
+        description: "Inject version_tag (without 'v') as APP_VERSION_NAME into the APK."
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: stable-release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  KEYSTORE_REL_PATH: signing/pawdl-static.jks
+  KEYSTORE_PASSWORD: pawdl1234
+  KEY_ALIAS: pawdl
+  KEY_PASSWORD: pawdl1234
+  EXPECTED_CERT_SHA256: 5c030f78fa0d66a7ebc9541f2d0090f5502bfeb8cee81988e349e86a2f00517c
+
+jobs:
+  stable-release:
+    name: Build & Publish Stable Release
+    if: ${{ github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Enforce owner-only manual dispatch
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" != "workflow_dispatch" ] || [ "${GITHUB_ACTOR}" != "${GITHUB_REPOSITORY_OWNER}" ]; then
+            echo "::error::Release workflow can only be run manually by repository owner (${GITHUB_REPOSITORY_OWNER}). Actor was: ${GITHUB_ACTOR}"
+            exit 1
+          fi
+          echo "Authorized manual stable release triggered by owner: ${GITHUB_ACTOR}"
+
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate version tag and ensure it does not already exist
+        id: meta
+        env:
+          INPUT_VERSION_TAG: ${{ inputs.version_tag }}
+          INPUT_UPDATE_APP_VERSION: ${{ inputs.update_app_version }}
+          RUN_NUMBER: ${{ github.run_number }}
+          COMMIT_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          VERSION_TAG="$(printf '%s' "$INPUT_VERSION_TAG" | xargs)"
+          if [ -z "$VERSION_TAG" ]; then
+            echo "::error::version_tag is required (example: v1.0.0)."
+            exit 1
+          fi
+          if ! printf '%s\n' "$VERSION_TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+            echo "::error::Invalid stable version_tag '$VERSION_TAG'. Must match ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ (no -pre, -beta, or -alpha suffixes)."
+            exit 1
+          fi
+
+          if git ls-remote --tags origin "refs/tags/${VERSION_TAG}" | grep -q "refs/tags/${VERSION_TAG}"; then
+            echo "::error::Git tag '${VERSION_TAG}' already exists on origin. Refusing to overwrite a stable release."
+            exit 1
+          fi
+          if gh release view "${VERSION_TAG}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release '${VERSION_TAG}' already exists. Refusing to overwrite a stable release."
+            exit 1
+          fi
+
+          VERSION_NAME="${VERSION_TAG#v}"
+          SHORT_SHA="$(printf '%s' "$COMMIT_SHA" | cut -c1-7)"
+          APP_VERSION_NAME=""
+          if [ "$INPUT_UPDATE_APP_VERSION" = "true" ]; then
+            APP_VERSION_NAME="$VERSION_NAME"
+          fi
+
+          {
+            echo "version_tag=${VERSION_TAG}"
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${RUN_NUMBER}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "app_version_name=${APP_VERSION_NAME}"
+          } >> "$GITHUB_OUTPUT"
+          echo "Validated stable release VERSION_TAG=${VERSION_TAG} (versionCode=${RUN_NUMBER}, app_version_name=${APP_VERSION_NAME:-<default>}, commit=${SHORT_SHA})"
+
+      - name: Set up JDK 17 (Temurin)
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle caching
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Verify Gradle wrapper and static signing keystore
+        run: |
+          set -euo pipefail
+          if [ ! -f "./gradlew" ]; then
+            echo "::error::Missing ./gradlew at repository root."
+            exit 1
+          fi
+          chmod +x ./gradlew
+          if [ ! -f "gradle/wrapper/gradle-wrapper.jar" ]; then
+            echo "::error::Missing gradle/wrapper/gradle-wrapper.jar."
+            exit 1
+          fi
+          if [ ! -f "$KEYSTORE_REL_PATH" ]; then
+            echo "::error::Static signing keystore missing at $KEYSTORE_REL_PATH. Stable releases refuse to generate a new mismatched keystore."
+            exit 1
+          fi
+          echo "Verified Gradle wrapper and existing static keystore: $KEYSTORE_REL_PATH"
+
+      - name: Generate launcher and branding icons from branding/pawdl.png
+        run: |
+          set -euo pipefail
+          if [ ! -f "branding/pawdl.png" ] && [ ! -f "pawdl.png" ]; then
+            echo "::error::Missing source logo! Commit branding/pawdl.png (or pawdl.png at repo root) before building."
+            exit 1
+          fi
+          if ! python3 -c "import PIL" >/dev/null 2>&1; then
+            python3 -m pip install --quiet pillow
+          fi
+          python3 scripts/generate_icons.py
+
+      - name: Build stable release APKs
+        env:
+          KEYSTORE_PATH: ${{ github.workspace }}/${{ env.KEYSTORE_REL_PATH }}
+          KEYSTORE_PASSWORD: ${{ env.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ env.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ env.KEY_PASSWORD }}
+          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          APP_VERSION_NAME: ${{ steps.meta.outputs.app_version_name }}
+        run: |
+          set -euo pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Rename split and universal APKs into dist/
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/release"
+          if [ ! -d "$APK_DIR" ]; then
+            echo "::error::Release APK directory not found: $APK_DIR"
+            exit 1
+          fi
+
+          ARM64_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*arm64-v8a*.apk" | head -n 1 || true)"
+          ARMV7_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*armeabi-v7a*.apk" | head -n 1 || true)"
+          UNIVERSAL_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*universal*.apk" | head -n 1 || true)"
+
+          if [ -z "$ARM64_SRC" ] || [ -z "$ARMV7_SRC" ] || [ -z "$UNIVERSAL_SRC" ]; then
+            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal APKs under $APK_DIR."
+            ls -la "$APK_DIR"
+            exit 1
+          fi
+
+          mkdir -p dist
+          cp "$ARM64_SRC" "dist/PawDL-${VERSION_TAG}-arm64-v8a.apk"
+          cp "$ARMV7_SRC" "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk"
+          cp "$UNIVERSAL_SRC" "dist/PawDL-${VERSION_TAG}-universal.apk"
+          ls -lh dist/
+
+      - name: Verify APK signatures and certificate digest with apksigner
+        id: verify
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT/build-tools" ]; then
+            echo "::error::Android SDK build-tools directory not found."
+            exit 1
+          fi
+
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -type f -name apksigner | sort -V | tail -n 1 || true)"
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found under $SDK_ROOT/build-tools."
+            exit 1
+          fi
+          echo "Using apksigner: $APKSIGNER"
+
+          EXPECTED_LOWER="$(printf '%s' "$EXPECTED_CERT_SHA256" | tr '[:upper:]' '[:lower:]')"
+          FIRST_SHA256=""
+          for APK in \
+            "dist/PawDL-${VERSION_TAG}-arm64-v8a.apk" \
+            "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk" \
+            "dist/PawDL-${VERSION_TAG}-universal.apk"; do
+            echo "=== Verifying $APK ==="
+            OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
+            echo "$OUTPUT"
+
+            for SCHEME in \
+              "Verified using v2 scheme (APK Signature Scheme v2): true" \
+              "Verified using v3 scheme (APK Signature Scheme v3): true"; do
+              if ! printf '%s\n' "$OUTPUT" | grep -Fq "$SCHEME"; then
+                echo "::error::Signature verification failed for $APK — missing: $SCHEME"
+                exit 1
+              fi
+            done
+
+            SHA256="$(printf '%s\n' "$OUTPUT" | awk '/certificate SHA-256 digest:/ {print tolower($NF); exit}')"
+            if [ -z "$SHA256" ]; then
+              echo "::error::Could not extract SHA-256 certificate digest for $APK."
+              exit 1
+            fi
+            if [ "$SHA256" != "$EXPECTED_LOWER" ]; then
+              echo "::error::Certificate SHA-256 mismatch for $APK: got $SHA256, expected $EXPECTED_LOWER"
+              exit 1
+            fi
+            if [ -z "$FIRST_SHA256" ]; then
+              FIRST_SHA256="$SHA256"
+            elif [ "$FIRST_SHA256" != "$SHA256" ]; then
+              echo "::error::Certificate SHA-256 mismatch between APKs: $FIRST_SHA256 vs $SHA256"
+              exit 1
+            fi
+          done
+
+          echo "Verified certificate SHA-256 digest across all 3 APKs: $FIRST_SHA256"
+          echo "cert_sha256=${FIRST_SHA256}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate SHA256SUMS.txt
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            sha256sum \
+              "PawDL-${VERSION_TAG}-arm64-v8a.apk" \
+              "PawDL-${VERSION_TAG}-armeabi-v7a.apk" \
+              "PawDL-${VERSION_TAG}-universal.apk" \
+              > SHA256SUMS.txt
+          )
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: PawDL-${{ steps.meta.outputs.version_tag }}-stable-apks
+          path: dist/*
+          retention-days: 30
+
+      - name: Prepare GitHub Release body
+        env:
+          VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
+          VERSION_NAME: ${{ steps.meta.outputs.version_name }}
+          SHORT_SHA: ${{ steps.meta.outputs.short_sha }}
+          CERT_SHA256: ${{ steps.verify.outputs.cert_sha256 }}
+          INPUT_RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          set -euo pipefail
+          {
+            echo "- **Package ID:** \`meow.pawdl.pawjects\`"
+            echo "- **Version:** \`${VERSION_NAME}\`"
+            echo "- **Build variants:** \`arm64-v8a\` (recommended), \`armeabi-v7a\` (legacy 32-bit), \`universal\` (both ARM ABIs)"
+            echo "- **Signing cert SHA-256:** \`${CERT_SHA256}\`"
+            echo "- **Commit:** \`${SHORT_SHA}\`"
+            echo "- **Checksums:** See attached \`SHA256SUMS.txt\`"
+            if [ -n "${INPUT_RELEASE_NOTES// /}" ]; then
+              echo ""
+              echo "### Notes"
+              printf '%s\n' "$INPUT_RELEASE_NOTES"
+            fi
+          } > release_body.md
+
+      - name: Publish stable GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.version_tag }}
+          name: "PawDL ${{ steps.meta.outputs.version_tag }}"
+          prerelease: false
+          make_latest: "true"
+          fail_on_unmatched_files: true
+          body_path: release_body.md
+          files: |
+            dist/PawDL-${{ steps.meta.outputs.version_tag }}-arm64-v8a.apk
+            dist/PawDL-${{ steps.meta.outputs.version_tag }}-armeabi-v7a.apk
+            dist/PawDL-${{ steps.meta.outputs.version_tag }}-universal.apk
+            dist/SHA256SUMS.txt

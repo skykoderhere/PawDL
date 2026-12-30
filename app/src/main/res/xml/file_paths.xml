@@ -8,8 +8,8 @@
     <external-path
         name="public_downloads_pawdl"
         path="Download/PawDL/" />
-    <!-- Internal cache for temporary share/preview files -->
+    <!-- Private cache for share-without-saving-to-gallery files -->
     <cache-path
-        name="pawdl_cache"
-        path="/" />
+        name="pawdl_share"
+        path="pawdl_share/" />
 </paths>

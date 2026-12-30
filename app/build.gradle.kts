@@ -14,14 +14,16 @@ val isReleaseBuildRequested = gradle.startParameter.taskNames.any {
 
 android {
     namespace = "meow.pawdl.pawjects"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "meow.pawdl.pawjects"
         minSdk = 24
         targetSdk = 35
         versionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 1
-        versionName = System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() } ?: "0.1.0-local"
+        versionName = System.getenv("APP_VERSION_NAME")?.takeIf { it.isNotBlank() }
+            ?: System.getenv("VERSION_NAME")?.takeIf { it.isNotBlank() }
+            ?: "0.1.0-local"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -175,6 +177,14 @@ dependencies {
     // Core media engine: YoutubeDl-Boom-Lite 1.0.24 (lighter variant with bundled FFmpeg/aria2c)
     implementation(libs.youtubedl.boom)
     implementation(libs.youtubedl.boom.commons)
+
+    // Inline video/audio preview player: AndroidX Media3 1.11.2
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.exoplayer.hls)
+    implementation(libs.androidx.media3.exoplayer.dash)
+    implementation(libs.androidx.media3.ui)
+    implementation(libs.androidx.media3.common)
+    implementation(libs.androidx.media3.datasource)
 
     ksp(libs.androidx.room.compiler)
 

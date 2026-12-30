@@ -43,6 +43,8 @@ class SettingsRepository(private val context: Context) {
         val SPLIT_AUDIO_VIDEO_SUBFOLDERS = booleanPreferencesKey("split_audio_video_subfolders")
         val CLIPBOARD_AUTO_DETECT = booleanPreferencesKey("clipboard_auto_detect")
         val CUSTOM_COMMAND_FLAGS = stringPreferencesKey("custom_command_flags")
+        val AUTO_PLAY_PASTED_LINKS = booleanPreferencesKey("auto_play_pasted_links")
+        val START_PREVIEW_MUTED = booleanPreferencesKey("start_preview_muted")
     }
 
     val settings: Flow<PawDLSettings> = context.pawdlDataStore.data
@@ -86,7 +88,9 @@ class SettingsRepository(private val context: Context) {
                     ?: "best_video",
                 splitAudioVideoSubfolders = prefs[Keys.SPLIT_AUDIO_VIDEO_SUBFOLDERS] ?: false,
                 clipboardAutoDetect = prefs[Keys.CLIPBOARD_AUTO_DETECT] ?: true,
-                customCommandFlags = prefs[Keys.CUSTOM_COMMAND_FLAGS].orEmpty()
+                customCommandFlags = prefs[Keys.CUSTOM_COMMAND_FLAGS].orEmpty(),
+                autoPlayPastedLinks = prefs[Keys.AUTO_PLAY_PASTED_LINKS] ?: true,
+                startPreviewMuted = prefs[Keys.START_PREVIEW_MUTED] ?: false
             )
         }
 
@@ -193,5 +197,13 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setCustomCommandFlags(flags: String) {
         context.pawdlDataStore.edit { it[Keys.CUSTOM_COMMAND_FLAGS] = flags.trim() }
+    }
+
+    suspend fun setAutoPlayPastedLinks(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.AUTO_PLAY_PASTED_LINKS] = enabled }
+    }
+
+    suspend fun setStartPreviewMuted(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.START_PREVIEW_MUTED] = enabled }
     }
 }

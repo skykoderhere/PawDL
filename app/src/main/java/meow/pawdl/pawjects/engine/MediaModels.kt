@@ -91,6 +91,42 @@ data class ParsedMediaFormat(
     }
 }
 
+sealed interface StreamSource {
+    val headers: Map<String, String>
+    val width: Int
+    val height: Int
+
+    data class Progressive(
+        val videoUrl: String,
+        override val headers: Map<String, String>,
+        val isAudioOnly: Boolean = false,
+        override val width: Int = 0,
+        override val height: Int = 0
+    ) : StreamSource
+
+    data class AdaptivePair(
+        val videoUrl: String,
+        val audioUrl: String,
+        override val headers: Map<String, String>,
+        override val width: Int = 0,
+        override val height: Int = 0
+    ) : StreamSource
+
+    data class Hls(
+        val manifestUrl: String,
+        override val headers: Map<String, String>,
+        override val width: Int = 0,
+        override val height: Int = 0
+    ) : StreamSource
+
+    data class Dash(
+        val manifestUrl: String,
+        override val headers: Map<String, String>,
+        override val width: Int = 0,
+        override val height: Int = 0
+    ) : StreamSource
+}
+
 data class MediaPreviewInfo(
     val url: String,
     val title: String,
@@ -100,7 +136,10 @@ data class MediaPreviewInfo(
     val platformLabel: String,
     val availableHeights: List<Int> = emptyList(),
     val formatCount: Int = 0,
-    val formats: List<ParsedMediaFormat> = emptyList()
+    val formats: List<ParsedMediaFormat> = emptyList(),
+    val streamSource: StreamSource? = null,
+    val width: Int = 0,
+    val height: Int = 0
 )
 
 data class DownloadProgressUpdate(
