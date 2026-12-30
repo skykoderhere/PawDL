@@ -77,5 +77,9 @@ data class PawDLSettings(
     val stripTrackingParams: Boolean = true,
     val defaultBotFallback: Boolean = false,
     val cookiesEnabled: Boolean = false,
-    val enabledCookieDomains: Set<String> = emptySet()
+    val enabledCookieDomains: Set<String> = emptySet(),
+    val defaultFormatPresetId: String = "best_video",
+    val splitAudioVideoSubfolders: Boolean = false,
+    val clipboardAutoDetect: Boolean = true,
+    val customCommandFlags: String = ""
 )

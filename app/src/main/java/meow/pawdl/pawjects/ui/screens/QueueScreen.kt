@@ -83,6 +83,7 @@ import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.ui.theme.StatusSuccess
 import meow.pawdl.pawjects.ui.theme.StatusWarning
+import meow.pawdl.pawjects.util.UrlUtils
 
 private enum class StatusFilter(val label: String) {
     ALL("All"),
@@ -771,9 +772,16 @@ private fun HistoryTaskCard(
                 }
             }
 
+            val canSendToBot = UrlUtils.isInstagramOrPawGramUrl(task.url)
             if (status == DownloadStatus.FAILED && !task.errorMessage.isNullOrBlank()) {
                 Text(
-                    text = if (expertMode) task.errorMessage else "Download failed. Tap retry or send to @PawDownloaderRobot.",
+                    text = if (expertMode) {
+                        task.errorMessage
+                    } else if (canSendToBot) {
+                        "Failed. Retry or send to @PawDownloaderRobot."
+                    } else {
+                        "Failed. Tap retry to try again."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusError,
                     maxLines = if (expertMode) 4 else 2,
@@ -820,16 +828,18 @@ private fun HistoryTaskCard(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        IconButton(
-                            onClick = onSendToBot,
-                            modifier = Modifier.testTag("bot_task_${task.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.Send,
-                                contentDescription = stringResource(R.string.action_send_bot),
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                        if (canSendToBot) {
+                            IconButton(
+                                onClick = onSendToBot,
+                                modifier = Modifier.testTag("bot_task_${task.id}")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Send,
+                                    contentDescription = stringResource(R.string.action_send_bot),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                         }
                         if (expertMode && status == DownloadStatus.FAILED) {
                             IconButton(

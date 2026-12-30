@@ -158,7 +158,7 @@ jobs:
           set -euo pipefail
           ./gradlew assembleRelease --no-daemon --stacktrace
 
-      - name: Rename split APKs into dist/
+      - name: Rename split and universal APKs into dist/
         env:
           VERSION_TAG: ${{ steps.meta.outputs.version_tag }}
         run: |
@@ -171,9 +171,10 @@ jobs:
 
           ARM64_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*arm64-v8a*.apk" | head -n 1 || true)"
           ARMV7_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*armeabi-v7a*.apk" | head -n 1 || true)"
+          UNIVERSAL_SRC="$(find "$APK_DIR" -maxdepth 1 -type f -name "*universal*.apk" | head -n 1 || true)"
 
-          if [ -z "$ARM64_SRC" ] || [ -z "$ARMV7_SRC" ]; then
-            echo "::error::Expected both arm64-v8a and armeabi-v7a split APKs under $APK_DIR."
+          if [ -z "$ARM64_SRC" ] || [ -z "$ARMV7_SRC" ] || [ -z "$UNIVERSAL_SRC" ]; then
+            echo "::error::Expected arm64-v8a, armeabi-v7a, and universal APKs under $APK_DIR."
             ls -la "$APK_DIR"
             exit 1
           fi
@@ -181,6 +182,7 @@ jobs:
           mkdir -p dist
           cp "$ARM64_SRC" "dist/PawDL-${VERSION_TAG}-arm64-v8a.apk"
           cp "$ARMV7_SRC" "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk"
+          cp "$UNIVERSAL_SRC" "dist/PawDL-${VERSION_TAG}-universal.apk"
           ls -lh dist/
 
       - name: Verify APK signatures and certificate digest with apksigner
@@ -206,7 +208,8 @@ jobs:
           FIRST_SHA256=""
           for APK in \
             "dist/PawDL-${VERSION_TAG}-arm64-v8a.apk" \
-            "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk"; do
+            "dist/PawDL-${VERSION_TAG}-armeabi-v7a.apk" \
+            "dist/PawDL-${VERSION_TAG}-universal.apk"; do
             echo "=== Verifying $APK ==="
             OUTPUT="$("$APKSIGNER" verify --verbose --print-certs "$APK")"
             echo "$OUTPUT"
@@ -237,7 +240,7 @@ jobs:
             if [ -z "$FIRST_SHA256" ]; then
               FIRST_SHA256="$SHA256"
             elif [ "$FIRST_SHA256" != "$SHA256" ]; then
-              echo "::error::Certificate SHA-256 mismatch between split APKs: $FIRST_SHA256 vs $SHA256"
+              echo "::error::Certificate SHA-256 mismatch between APKs: $FIRST_SHA256 vs $SHA256"
               exit 1
             fi
           done
@@ -255,6 +258,7 @@ jobs:
             sha256sum \
               "PawDL-${VERSION_TAG}-arm64-v8a.apk" \
               "PawDL-${VERSION_TAG}-armeabi-v7a.apk" \
+              "PawDL-${VERSION_TAG}-universal.apk" \
               > SHA256SUMS.txt
           )
           cat dist/SHA256SUMS.txt
@@ -279,7 +283,7 @@ jobs:
           {
             echo "- **Package ID:** \`meow.pawdl.pawjects\`"
             echo "- **Version:** \`${VERSION_NAME}\` (versionCode \`${VERSION_CODE}\`)"
-            echo "- **Build variants:** \`arm64-v8a\` (recommended), \`armeabi-v7a\` (legacy 32-bit)"
+            echo "- **Build variants:** \`arm64-v8a\` (recommended), \`armeabi-v7a\` (32-bit), \`universal\` (both ARM ABIs)"
             echo "- **Signing cert SHA-256:** \`${CERT_SHA256}\`"
             echo "- **Commit:** \`${SHORT_SHA}\`"
             echo "- **Checksums:** See attached \`SHA256SUMS.txt\`"
@@ -301,4 +305,5 @@ jobs:
           files: |
             dist/PawDL-${{ steps.meta.outputs.version_tag }}-arm64-v8a.apk
             dist/PawDL-${{ steps.meta.outputs.version_tag }}-armeabi-v7a.apk
+            dist/PawDL-${{ steps.meta.outputs.version_tag }}-universal.apk
             dist/SHA256SUMS.txt

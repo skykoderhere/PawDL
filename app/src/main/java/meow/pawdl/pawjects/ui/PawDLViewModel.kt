@@ -31,6 +31,7 @@ import meow.pawdl.pawjects.service.DownloadService
 import meow.pawdl.pawjects.util.AppReleaseInfo
 import meow.pawdl.pawjects.util.AppUpdateChecker
 import meow.pawdl.pawjects.util.AppUpdateResult
+import meow.pawdl.pawjects.util.BotHandoffResult
 import meow.pawdl.pawjects.util.ClipboardHelper
 import meow.pawdl.pawjects.util.TelegramHandoff
 import meow.pawdl.pawjects.util.UrlUtils
@@ -103,6 +104,18 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastDismissedClipboardUrl: String? = null
 
+    init {
+        viewModelScope.launch {
+            val savedPreset = FormatPreset.fromId(
+                container.settingsRepository.current().defaultFormatPresetId
+            )
+            _homeState.value = _homeState.value.copy(
+                selectedPreset = savedPreset,
+                shareSheetPreset = savedPreset
+            )
+        }
+    }
+
     fun consumeSnackbar() {
         _snackbarMessage.value = null
     }
@@ -114,6 +127,10 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     fun refreshClipboardHint() {
         viewModelScope.launch {
             val currentSettings = container.settingsRepository.current()
+            if (!currentSettings.clipboardAutoDetect) {
+                _homeState.value = _homeState.value.copy(detectedClipboardUrl = null)
+                return@launch
+            }
             val candidate = ClipboardHelper.readFirstUrl(app, currentSettings.stripTrackingParams)
             val currentInput = _homeState.value.urlInput.trim()
             val shouldShow = candidate != null &&
@@ -171,7 +188,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
                     showMessage(app.getString(R.string.toast_link_pasted))
                 }
             } else {
-                showMessage("Clipboard has no valid URL")
+                showMessage("No valid link in clipboard")
             }
         }
     }
@@ -215,7 +232,7 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             _homeState.value = _homeState.value.copy(
                 sharedUrlForSheet = extracted,
                 shareSheetInfoState = InfoFetchState.Idle,
-                shareSheetPreset = FormatPreset.BEST_VIDEO,
+                shareSheetPreset = FormatPreset.fromId(currentSettings.defaultFormatPresetId),
                 shareSheetCustomFormat = null
             )
             fetchShareSheetInfo(extracted)
@@ -244,9 +261,14 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
                 infoState = InfoFetchState.Loading
             )
             if (engineInitState.value !is EngineInitState.Ready) {
+                val hint = if (UrlUtils.isInstagramOrPawGramUrl(cleaned)) {
+                    "Couldn't start downloader. Send to @PawDownloaderRobot."
+                } else {
+                    "Couldn't start downloader."
+                }
                 _homeState.value = _homeState.value.copy(
                     infoState = InfoFetchState.Error(
-                        message = "Engine is not ready on this device. You can send the link to @PawDownloaderRobot.",
+                        message = hint,
                         url = cleaned
                     )
                 )
@@ -272,9 +294,14 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             val currentSettings = container.settingsRepository.current()
             if (engineInitState.value !is EngineInitState.Ready) {
+                val hint = if (UrlUtils.isInstagramOrPawGramUrl(cleanedUrl)) {
+                    "Couldn't start downloader. Try @PawDownloaderRobot."
+                } else {
+                    "Couldn't start downloader."
+                }
                 _homeState.value = _homeState.value.copy(
                     shareSheetInfoState = InfoFetchState.Error(
-                        message = "Engine unavailable on this device. Use @PawDownloaderRobot below.",
+                        message = hint,
                         url = cleanedUrl
                     )
                 )
@@ -332,7 +359,10 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
                 return@launch
             }
 
-            if (currentSettings.defaultBotFallback && engineInitState.value is EngineInitState.Failed) {
+            if (currentSettings.defaultBotFallback &&
+                engineInitState.value is EngineInitState.Failed &&
+                UrlUtils.isInstagramOrPawGramUrl(cleaned)
+            ) {
                 sendToBot(cleaned)
                 return@launch
             }
@@ -434,9 +464,18 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun sendToBot(url: String) {
-        TelegramHandoff.sendToBot(app, url, showToast = false)
-        Toast.makeText(app, R.string.toast_bot_link_copied, Toast.LENGTH_SHORT).show()
-        showMessage(app.getString(R.string.toast_bot_link_copied))
+        when (TelegramHandoff.sendToBot(app, url, showToast = false)) {
+            BotHandoffResult.OpenedWithoutLink -> {
+                showMessage(app.getString(R.string.toast_bot_opened))
+            }
+            BotHandoffResult.CopiedAndOpened -> {
+                Toast.makeText(app, R.string.toast_bot_link_copied, Toast.LENGTH_SHORT).show()
+                showMessage(app.getString(R.string.toast_bot_link_copied))
+            }
+            BotHandoffResult.UnsupportedPlatform -> {
+                showMessage(app.getString(R.string.toast_bot_unsupported))
+            }
+        }
     }
 
     fun shareToTelegram(url: String) {
@@ -612,5 +651,34 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             _cookieStatuses.value = container.cookieStore.getAllStatuses()
             showMessage("Cleared ${domain.label} cookies")
         }
+    }
+
+    fun setDefaultFormatPreset(preset: FormatPreset) {
+        viewModelScope.launch {
+            container.settingsRepository.setDefaultFormatPresetId(preset.id)
+            _homeState.value = _homeState.value.copy(
+                selectedPreset = preset,
+                shareSheetPreset = preset
+            )
+        }
+    }
+
+    fun setSplitAudioVideoSubfolders(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setSplitAudioVideoSubfolders(enabled) }
+    }
+
+    fun setClipboardAutoDetect(enabled: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setClipboardAutoDetect(enabled)
+            if (!enabled) {
+                _homeState.value = _homeState.value.copy(detectedClipboardUrl = null)
+            } else {
+                refreshClipboardHint()
+            }
+        }
+    }
+
+    fun setCustomCommandFlags(flags: String) {
+        viewModelScope.launch { container.settingsRepository.setCustomCommandFlags(flags) }
     }
 }

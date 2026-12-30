@@ -71,6 +71,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import meow.pawdl.pawjects.EngineInitState
 import meow.pawdl.pawjects.R
@@ -117,8 +118,9 @@ fun HomeScreen(
 ) {
     val focusManager = LocalFocusManager.current
     val haptics = LocalHapticFeedback.current
-    val detectedPlatform = UrlUtils.extractFirstUrl(state.urlInput)?.let { UrlUtils.detectPlatform(it) }
-    val activeUrlForBot = UrlUtils.extractFirstUrl(state.urlInput) ?: state.detectedClipboardUrl
+    val inputUrl = UrlUtils.extractFirstUrl(state.urlInput)
+    val detectedPlatform = inputUrl?.let { UrlUtils.detectPlatform(it) }
+    val hasNonBotUrl = inputUrl != null && !UrlUtils.isInstagramOrPawGramUrl(inputUrl)
     val ctaFormatLabel = if (expertMode) {
         state.selectedCustomFormat?.displayTitle ?: state.selectedPreset.label
     } else {
@@ -140,8 +142,13 @@ fun HomeScreen(
         ) {
             // Header adapts cleanly to Expert mode
             BrandMarkHeader(
-                title = "PawDL",
+                title = "PawDownloader",
                 subtitle = if (expertMode) "by Pawjects" else null,
+                titleStyle = MaterialTheme.typography.headlineSmall.copy(
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.ExtraBold
+                ),
+                subtitleBelow = true,
                 leading = {
                     Image(
                         painter = painterResource(R.drawable.pawdl_logo_mark),
@@ -207,7 +214,7 @@ fun HomeScreen(
                                     text = if (expertMode) {
                                         failed.summary
                                     } else {
-                                        "Downloader couldn't start. Tap retry or use @PawDownloaderRobot."
+                                        "Couldn't start downloader"
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StatusError,
@@ -216,7 +223,7 @@ fun HomeScreen(
                                 )
                                 if (expertMode && failed.abiList.isNotBlank()) {
                                     Text(
-                                        text = "Device ABIs: ${failed.abiList}",
+                                        text = "ABIs: ${failed.abiList}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -232,7 +239,7 @@ fun HomeScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.ContentCopy,
-                                            contentDescription = "Copy engine error log",
+                                            contentDescription = "Copy log",
                                             tint = StatusError,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -245,22 +252,33 @@ fun HomeScreen(
                                                 } else {
                                                     Icons.Rounded.ExpandMore
                                                 },
-                                                contentDescription = "Toggle error details",
+                                                contentDescription = "Toggle details",
                                                 tint = StatusError,
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }
-                                }
-                                IconButton(
-                                    onClick = onRetryEngineInit,
-                                    modifier = Modifier.testTag("retry_engine_init_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Refresh,
-                                        contentDescription = "Retry engine initialization",
-                                        tint = StatusError
-                                    )
+                                    IconButton(
+                                        onClick = onRetryEngineInit,
+                                        modifier = Modifier.testTag("retry_engine_init_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = stringResource(R.string.action_retry),
+                                            tint = StatusError
+                                        )
+                                    }
+                                } else {
+                                    TextButton(
+                                        onClick = onRetryEngineInit,
+                                        modifier = Modifier.testTag("retry_engine_init_button")
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.action_retry),
+                                            color = StatusError,
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -530,18 +548,22 @@ fun HomeScreen(
                                 Text(
                                     text = if (expertMode) {
                                         infoState.message
+                                    } else if (UrlUtils.isInstagramOrPawGramUrl(infoState.url)) {
+                                        "Couldn't load details. Download directly or try @PawDownloaderRobot."
                                     } else {
-                                        "Couldn't load media details. Try downloading directly or send to @PawDownloaderRobot."
+                                        "Couldn't load details. You can still try downloading."
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StatusError,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            BotHandoffChip(
-                                onClick = { onSendToBot(infoState.url) },
-                                label = stringResource(R.string.action_send_bot)
-                            )
+                            if (UrlUtils.isInstagramOrPawGramUrl(infoState.url)) {
+                                BotHandoffChip(
+                                    onClick = { onSendToBot(infoState.url) },
+                                    label = stringResource(R.string.action_send_bot)
+                                )
+                            }
                         }
                     }
                     else -> Unit
@@ -552,7 +574,7 @@ fun HomeScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 SectionHeader(
                     title = if (expertMode && state.selectedCustomFormat != null) {
-                        "FORMAT (CUSTOM ACTIVE)"
+                        "FORMAT (CUSTOM)"
                     } else {
                         "FORMAT"
                     },
@@ -568,7 +590,8 @@ fun HomeScreen(
                 )
                 FormatChipRow(
                     selectedPreset = state.selectedPreset,
-                    onSelect = onSelectPreset
+                    onSelect = onSelectPreset,
+                    expertMode = expertMode
                 )
             }
 
@@ -597,39 +620,42 @@ fun HomeScreen(
                 )
             }
 
-            // Telegram Bot handoff row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                BotHandoffChip(
-                    onClick = {
-                        if (activeUrlForBot != null) {
-                            onSendToBot(activeUrlForBot)
-                        } else {
-                            onSendToBot("")
+            // Telegram Bot handoff row (Instagram & PawGram only; never reads clipboard)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    BotHandoffChip(
+                        onClick = { onSendToBot(inputUrl.orEmpty()) },
+                        label = stringResource(R.string.action_send_bot),
+                        deemphasized = hasNonBotUrl
+                    )
+                    if (inputUrl != null) {
+                        ExpressiveTonalButton(
+                            onClick = { onShareToTelegram(inputUrl) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("share_to_telegram_button"),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = stringResource(R.string.action_share_telegram),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Share", style = MaterialTheme.typography.labelMedium)
                         }
-                    },
-                    label = stringResource(R.string.action_send_bot)
-                )
-                if (activeUrlForBot != null) {
-                    ExpressiveTonalButton(
-                        onClick = { onShareToTelegram(activeUrlForBot) },
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("share_to_telegram_button"),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Share,
-                            contentDescription = stringResource(R.string.action_share_telegram),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("Share", style = MaterialTheme.typography.labelMedium)
                     }
                 }
+                Text(
+                    text = stringResource(R.string.bot_scope_helper),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                    modifier = Modifier.padding(start = 6.dp)
+                )
             }
 
             // Subtle supported sites line

@@ -27,19 +27,22 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        androidResources {
+            localeFilters += listOf("en")
+        }
     }
 
-    // ABI splits tuned for YoutubeDl-Boom 1.0.24 (arm64-v8a primary, armeabi-v7a legacy 32-bit)
+    // ABI splits tuned for YoutubeDl-Boom 1.0.24 (arm64-v8a, armeabi-v7a, plus universal ARM APK)
     splits {
         abi {
             isEnable = true
             reset()
             include("arm64-v8a", "armeabi-v7a")
-            isUniversalApk = false
+            isUniversalApk = true
         }
     }
 
-    // Do not remove or modify these signingConfigs names. Supports both AI Studio and GitHub Actions env vars.
+    // Do not remove or modify these signingConfigs names. Supports local static keystore and GitHub Actions env vars.
     signingConfigs {
         create("release") {
             val keystoreFile = System.getenv("KEYSTORE_PATH")
@@ -87,7 +90,7 @@ android {
         release {
             isCrunchPngs = false
             isMinifyEnabled = true
-            isShrinkResources = false
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -116,6 +119,7 @@ android {
             // Required by YoutubeDl-Boom so bundled python/ffmpeg/aria2c .zip.so payloads extract cleanly
             useLegacyPackaging = true
             keepDebugSymbols += "**/*.zip.so"
+            excludes += listOf("lib/x86/**", "lib/x86_64/**")
         }
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -168,7 +172,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.coroutines.core)
 
-    // Core media engine: YoutubeDl-Boom 1.0.24 (full variant with bundled FFmpeg)
+    // Core media engine: YoutubeDl-Boom-Lite 1.0.24 (lighter variant with bundled FFmpeg/aria2c)
     implementation(libs.youtubedl.boom)
     implementation(libs.youtubedl.boom.commons)
 

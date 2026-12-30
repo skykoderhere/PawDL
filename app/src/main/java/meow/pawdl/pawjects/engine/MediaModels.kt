@@ -6,11 +6,11 @@ enum class FormatPreset(
     val shortLabel: String,
     val isAudioOnly: Boolean = false
 ) {
-    BEST_VIDEO("best_video", "Best Video", "Best"),
+    BEST_VIDEO("best_video", "Best", "Best"),
     VIDEO_1080P("video_1080p", "1080p", "1080p"),
     VIDEO_720P("video_720p", "720p", "720p"),
-    AUDIO_M4A("audio_m4a", "Audio M4A", "M4A", isAudioOnly = true),
-    AUDIO_MP3("audio_mp3", "Audio MP3", "MP3", isAudioOnly = true);
+    AUDIO_M4A("audio_m4a", "Audio", "Audio", isAudioOnly = true),
+    AUDIO_MP3("audio_mp3", "MP3", "MP3", isAudioOnly = true);
 
     companion object {
         fun fromId(id: String?): FormatPreset {

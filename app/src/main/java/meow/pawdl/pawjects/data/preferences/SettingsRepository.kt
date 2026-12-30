@@ -39,6 +39,10 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_BOT_FALLBACK = booleanPreferencesKey("default_bot_fallback")
         val COOKIES_ENABLED = booleanPreferencesKey("cookies_enabled")
         val ENABLED_COOKIE_DOMAINS = stringSetPreferencesKey("enabled_cookie_domains")
+        val DEFAULT_FORMAT_PRESET_ID = stringPreferencesKey("default_format_preset_id")
+        val SPLIT_AUDIO_VIDEO_SUBFOLDERS = booleanPreferencesKey("split_audio_video_subfolders")
+        val CLIPBOARD_AUTO_DETECT = booleanPreferencesKey("clipboard_auto_detect")
+        val CUSTOM_COMMAND_FLAGS = stringPreferencesKey("custom_command_flags")
     }
 
     val settings: Flow<PawDLSettings> = context.pawdlDataStore.data
@@ -76,7 +80,13 @@ class SettingsRepository(private val context: Context) {
                 stripTrackingParams = prefs[Keys.STRIP_TRACKING_PARAMS] ?: true,
                 defaultBotFallback = prefs[Keys.DEFAULT_BOT_FALLBACK] ?: false,
                 cookiesEnabled = prefs[Keys.COOKIES_ENABLED] ?: false,
-                enabledCookieDomains = prefs[Keys.ENABLED_COOKIE_DOMAINS] ?: emptySet()
+                enabledCookieDomains = prefs[Keys.ENABLED_COOKIE_DOMAINS] ?: emptySet(),
+                defaultFormatPresetId = prefs[Keys.DEFAULT_FORMAT_PRESET_ID]
+                    ?.takeIf { it.isNotBlank() }
+                    ?: "best_video",
+                splitAudioVideoSubfolders = prefs[Keys.SPLIT_AUDIO_VIDEO_SUBFOLDERS] ?: false,
+                clipboardAutoDetect = prefs[Keys.CLIPBOARD_AUTO_DETECT] ?: true,
+                customCommandFlags = prefs[Keys.CUSTOM_COMMAND_FLAGS].orEmpty()
             )
         }
 
@@ -166,5 +176,22 @@ class SettingsRepository(private val context: Context) {
             if (enabled) next.add(domainKey) else next.remove(domainKey)
             prefs[Keys.ENABLED_COOKIE_DOMAINS] = next
         }
+    }
+
+    suspend fun setDefaultFormatPresetId(presetId: String) {
+        val cleaned = presetId.trim().ifBlank { "best_video" }
+        context.pawdlDataStore.edit { it[Keys.DEFAULT_FORMAT_PRESET_ID] = cleaned }
+    }
+
+    suspend fun setSplitAudioVideoSubfolders(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.SPLIT_AUDIO_VIDEO_SUBFOLDERS] = enabled }
+    }
+
+    suspend fun setClipboardAutoDetect(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.CLIPBOARD_AUTO_DETECT] = enabled }
+    }
+
+    suspend fun setCustomCommandFlags(flags: String) {
+        context.pawdlDataStore.edit { it[Keys.CUSTOM_COMMAND_FLAGS] = flags.trim() }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -23,12 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Hd
-import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Sd
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
@@ -52,6 +47,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -59,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.ui.theme.PawDLIcons
 import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.groupedItemShape
 
@@ -349,27 +346,40 @@ fun StatusPill(
 }
 
 private fun FormatPreset.icon(): ImageVector = when (this) {
-    FormatPreset.BEST_VIDEO -> Icons.Rounded.AutoAwesome
-    FormatPreset.VIDEO_1080P -> Icons.Rounded.Hd
-    FormatPreset.VIDEO_720P -> Icons.Rounded.Sd
-    FormatPreset.AUDIO_M4A -> Icons.Rounded.AudioFile
-    FormatPreset.AUDIO_MP3 -> Icons.Rounded.MusicNote
+    FormatPreset.BEST_VIDEO -> PawDLIcons.AutoAwesome
+    FormatPreset.VIDEO_1080P -> PawDLIcons.Hd
+    FormatPreset.VIDEO_720P -> PawDLIcons.Sd
+    FormatPreset.AUDIO_M4A -> PawDLIcons.AudioFile
+    FormatPreset.AUDIO_MP3 -> PawDLIcons.MusicNote
 }
 
 @Composable
 fun FormatChipRow(
     selectedPreset: FormatPreset,
     onSelect: (FormatPreset) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    expertMode: Boolean = false
 ) {
     val haptics = LocalHapticFeedback.current
+    val visiblePresets = remember(expertMode) {
+        if (expertMode) {
+            FormatPreset.entries
+        } else {
+            listOf(
+                FormatPreset.BEST_VIDEO,
+                FormatPreset.VIDEO_1080P,
+                FormatPreset.VIDEO_720P,
+                FormatPreset.AUDIO_M4A
+            )
+        }
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        FormatPreset.entries.forEach { preset ->
+        visiblePresets.forEach { preset ->
             val selected = preset == selectedPreset
             val interactionSource = remember { MutableInteractionSource() }
             val pressed by interactionSource.collectIsPressedAsState()
@@ -462,7 +472,8 @@ fun FormatChipRow(
 fun BotHandoffChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "Send to @PawDownloaderRobot"
+    label: String = "@PawDownloaderRobot",
+    deemphasized: Boolean = false
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
@@ -488,6 +499,7 @@ fun BotHandoffChip(
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
+                alpha = if (deemphasized) 0.55f else 1f
             }
             .testTag("send_to_bot_chip")
     ) {
@@ -498,14 +510,15 @@ fun BotHandoffChip(
         ) {
             Icon(
                 painter = painterResource(R.drawable.ic_telegram),
-                contentDescription = "Send to @PawDownloaderRobot",
-                tint = MaterialTheme.colorScheme.primary,
+                contentDescription = label,
+                tint = if (deemphasized) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(16.dp)
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }
@@ -516,6 +529,8 @@ fun BotHandoffChip(
 fun BrandMarkHeader(
     title: String = "PawDL",
     subtitle: String? = null,
+    titleStyle: TextStyle = MaterialTheme.typography.headlineMedium,
+    subtitleBelow: Boolean = false,
     leading: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
@@ -526,25 +541,60 @@ fun BrandMarkHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             if (leading != null) {
                 leading()
                 Spacer(Modifier.width(10.dp))
             }
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground
-            )
-            if (!subtitle.isNullOrBlank()) {
-                Spacer(Modifier.width(8.dp))
+            if (subtitleBelow) {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
+                    Text(
+                        text = title,
+                        style = titleStyle,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!subtitle.isNullOrBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            } else {
                 Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = title,
+                    style = titleStyle,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (!subtitle.isNullOrBlank()) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
-        trailing?.invoke()
+        if (trailing != null) {
+            Spacer(Modifier.width(8.dp))
+            trailing()
+        }
     }
 }

@@ -57,30 +57,47 @@ class MediaExporter(private val context: Context) {
             .maxByOrNull { it.length() }
     }
 
-    suspend fun exportToDownloads(sourceFile: File): ExportedMedia = withContext(Dispatchers.IO) {
+    suspend fun exportToDownloads(
+        sourceFile: File,
+        isAudio: Boolean = false,
+        splitSubfolders: Boolean = false
+    ): ExportedMedia = withContext(Dispatchers.IO) {
         if (!sourceFile.exists() || sourceFile.length() == 0L) {
             throw IOException("Output file missing or empty: ${sourceFile.name}")
         }
         val cleanName = sanitizeFileName(sourceFile.name)
         val mimeType = resolveMimeType(cleanName)
+        val subfolder = resolveSubfolder(
+            isAudio = isAudio || mimeType.startsWith("audio/"),
+            splitSubfolders = splitSubfolders
+        )
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            exportViaMediaStore(sourceFile, cleanName, mimeType)
+            exportViaMediaStore(sourceFile, cleanName, mimeType, subfolder)
         } else {
-            exportViaLegacyDownloads(sourceFile, cleanName, mimeType)
+            exportViaLegacyDownloads(sourceFile, cleanName, mimeType, subfolder)
+        }
+    }
+
+    private fun resolveSubfolder(isAudio: Boolean, splitSubfolders: Boolean): String {
+        return if (splitSubfolders) {
+            if (isAudio) "$PUBLIC_SUBFOLDER/Audio" else "$PUBLIC_SUBFOLDER/Video"
+        } else {
+            PUBLIC_SUBFOLDER
         }
     }
 
     private fun exportViaMediaStore(
         sourceFile: File,
         displayName: String,
-        mimeType: String
+        mimeType: String,
+        subfolder: String
     ): ExportedMedia {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, displayName)
             put(MediaStore.Downloads.MIME_TYPE, mimeType)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$PUBLIC_SUBFOLDER")
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$subfolder")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
 
@@ -109,12 +126,13 @@ class MediaExporter(private val context: Context) {
     private fun exportViaLegacyDownloads(
         sourceFile: File,
         displayName: String,
-        mimeType: String
+        mimeType: String,
+        subfolder: String
     ): ExportedMedia {
         val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val targetDir = File(downloadsDir, PUBLIC_SUBFOLDER)
+        val targetDir = File(downloadsDir, subfolder)
         if (!targetDir.exists() && !targetDir.mkdirs()) {
-            throw IOException("Cannot create Downloads/$PUBLIC_SUBFOLDER directory")
+            throw IOException("Cannot create Downloads/$subfolder directory")
         }
 
         val destFile = resolveUniqueFile(targetDir, displayName)

@@ -118,14 +118,24 @@ fun ShareDownloadSheet(
                     }
                 }
                 is InfoFetchState.Error -> Text(
-                    text = if (expertMode) infoState.message else "Couldn't load preview. You can still download or use @PawDownloaderRobot.",
+                    text = if (expertMode) {
+                        infoState.message
+                    } else if (UrlUtils.isInstagramOrPawGramUrl(url)) {
+                        "Preview unavailable. Download directly or try @PawDownloaderRobot."
+                    } else {
+                        "Preview unavailable. You can still download."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusError
                 )
                 InfoFetchState.Idle -> Unit
             }
 
-            FormatChipRow(selectedPreset = selectedPreset, onSelect = onSelectPreset)
+            FormatChipRow(
+                selectedPreset = selectedPreset,
+                onSelect = onSelectPreset,
+                expertMode = expertMode
+            )
 
             ExpressiveButton(
                 onClick = {
@@ -154,13 +164,15 @@ fun ShareDownloadSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                BotHandoffChip(
-                    onClick = {
-                        onSendToBot(url)
-                        onDismiss()
-                    },
-                    label = stringResource(R.string.action_send_bot)
-                )
+                if (UrlUtils.isInstagramOrPawGramUrl(url)) {
+                    BotHandoffChip(
+                        onClick = {
+                            onSendToBot(url)
+                            onDismiss()
+                        },
+                        label = stringResource(R.string.action_send_bot)
+                    )
+                }
                 TextButton(
                     onClick = {
                         onShareToTelegram(url)

@@ -149,14 +149,15 @@ def render_legacy_icon(
     radial_fit_ratio: float,
     round_shape: bool,
 ) -> Image.Image:
-    """Render a legacy API 24-25 launcher icon on a pure #000000 masked background."""
+    """Render a legacy API 24-25 launcher icon on a #141418 masked background."""
+    # Note: for a light pastel Material You background (system_accent1_100), swap foreground paws to dark.
     bg_mask = build_circle_mask(size) if round_shape else build_rounded_square_mask(size)
     # Supersample logo placement for extra crisp curves on small legacy sizes.
     big = size * SUPERSAMPLE
     big_logo_alpha = render_radial_fit_alpha(cropped_alpha, big, radial_fit_ratio, max_r)
     logo_alpha = big_logo_alpha.resize((size, size), Image.Resampling.LANCZOS)
 
-    icon = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    icon = Image.new("RGBA", (size, size), (20, 20, 24, 0))  # #141418
     icon.putalpha(bg_mask)
     logo_rgba = white_rgba_from_alpha(logo_alpha)
     icon.alpha_composite(logo_rgba)

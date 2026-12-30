@@ -13,11 +13,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -40,13 +43,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Download
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
@@ -88,6 +84,7 @@ import meow.pawdl.pawjects.ui.components.ShareDownloadSheet
 import meow.pawdl.pawjects.ui.screens.HomeScreen
 import meow.pawdl.pawjects.ui.screens.QueueScreen
 import meow.pawdl.pawjects.ui.screens.SettingsScreen
+import meow.pawdl.pawjects.ui.theme.PawDLIcons
 import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.PawDLTheme
 
@@ -105,9 +102,9 @@ private data class NavTab(
 )
 
 private val NAV_TABS = listOf(
-    NavTab(PawDLRoutes.HOME, R.string.nav_home, Icons.Rounded.Home, Icons.Outlined.Home),
-    NavTab(PawDLRoutes.QUEUE, R.string.nav_queue, Icons.Rounded.Download, Icons.Outlined.Download),
-    NavTab(PawDLRoutes.SETTINGS, R.string.nav_settings, Icons.Rounded.Settings, Icons.Outlined.Settings)
+    NavTab(PawDLRoutes.HOME, R.string.nav_home, PawDLIcons.HomeSelected, PawDLIcons.HomeUnselected),
+    NavTab(PawDLRoutes.QUEUE, R.string.nav_queue, PawDLIcons.QueueSelected, PawDLIcons.QueueUnselected),
+    NavTab(PawDLRoutes.SETTINGS, R.string.nav_settings, PawDLIcons.SettingsSelected, PawDLIcons.SettingsUnselected)
 )
 
 class MainActivity : ComponentActivity() {
@@ -162,6 +159,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
 
     val activeCount = remember(tasks) { tasks.count { it.parsedStatus.isActive } }
     var currentRoute by rememberSaveable { mutableStateOf(PawDLRoutes.HOME) }
+    var isSettingsSubPage by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
@@ -186,12 +184,15 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     fun selectTab(route: String) {
         if (route != currentRoute) {
             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if (route != PawDLRoutes.SETTINGS) {
+                isSettingsSubPage = false
+            }
             currentRoute = route
         }
     }
 
-    // Back press on secondary tabs returns smoothly to Home
-    BackHandler(enabled = currentRoute != PawDLRoutes.HOME) {
+    // Back press on secondary tabs returns smoothly to Home (unless inside a Settings sub-page)
+    BackHandler(enabled = currentRoute != PawDLRoutes.HOME && !(currentRoute == PawDLRoutes.SETTINGS && isSettingsSubPage)) {
         selectTab(PawDLRoutes.HOME)
     }
 
@@ -219,11 +220,17 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    ExpressiveBottomBar(
-                        currentRoute = currentRoute,
-                        activeCount = activeCount,
-                        onSelectTab = ::selectTab
-                    )
+                    AnimatedVisibility(
+                        visible = !(currentRoute == PawDLRoutes.SETTINGS && isSettingsSubPage),
+                        enter = expandVertically(PawDLMotion.spatialDefault()) + fadeIn(PawDLMotion.effectsDefault()),
+                        exit = shrinkVertically(PawDLMotion.spatialDefault()) + fadeOut(PawDLMotion.effectsFast())
+                    ) {
+                        ExpressiveBottomBar(
+                            currentRoute = currentRoute,
+                            activeCount = activeCount,
+                            onSelectTab = ::selectTab
+                        )
+                    }
                 }
             }
         ) { innerPadding ->
@@ -294,13 +301,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                                     viewModel.startDownloadFromHome()
                                 }
                             },
-                            onSendToBot = { url ->
-                                if (url.isBlank()) {
-                                    viewModel.openExternalLink("https://t.me/PawDownloaderRobot")
-                                } else {
-                                    viewModel.sendToBot(url)
-                                }
-                            },
+                            onSendToBot = viewModel::sendToBot,
                             onShareToTelegram = viewModel::shareToTelegram,
                             onRetryEngineInit = viewModel::retryEngineInit,
                             onCopyEngineLog = viewModel::copyDiagnosticLog
@@ -341,10 +342,14 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onAria2cChange = viewModel::setAria2cEnabled,
                             onAutoRetryChange = viewModel::setAutoRetryEnabled,
                             onFilenameTemplateChange = viewModel::setFilenameTemplate,
+                            onSplitSubfoldersChange = viewModel::setSplitAudioVideoSubfolders,
+                            onDefaultPresetChange = viewModel::setDefaultFormatPreset,
                             onEmbedMetadataChange = viewModel::setEmbedMetadataAndThumbnail,
                             onSubtitlesEnabledChange = viewModel::setSubtitlesEnabled,
                             onSubtitleLanguageChange = viewModel::setSubtitleLanguage,
+                            onClipboardAutoDetectChange = viewModel::setClipboardAutoDetect,
                             onAutoFetchOnPasteChange = viewModel::setAutoFetchOnPaste,
+                            onCustomCommandFlagsChange = viewModel::setCustomCommandFlags,
                             onJsRuntimeEnabledChange = viewModel::setJsRuntimeEnabled,
                             onJsRuntimeTypeChange = viewModel::setJsRuntimeType,
                             onJsRuntimePathChange = viewModel::setJsRuntimePath,
@@ -354,7 +359,8 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onCookieDomainToggle = viewModel::setCookieDomainEnabled,
                             onImportCookieFile = viewModel::importCookieFile,
                             onClearCookieFile = viewModel::clearCookieFile,
-                            onOpenLink = viewModel::openExternalLink
+                            onOpenLink = viewModel::openExternalLink,
+                            onSubPageChanged = { inSubPage -> isSettingsSubPage = inSubPage }
                         )
                     }
                 }

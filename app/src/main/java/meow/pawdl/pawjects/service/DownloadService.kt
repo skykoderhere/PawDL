@@ -247,7 +247,13 @@ class DownloadService : Service() {
             val outputFile = exporter.findPrimaryOutputFile(stagingDir)
                 ?: throw IllegalStateException("Download finished but no output file was found.")
 
-            val exported = exporter.exportToDownloads(outputFile)
+            val isAudioOutput = preset.isAudioOnly ||
+                outputFile.extension.lowercase() in setOf("m4a", "mp3", "opus", "ogg", "flac", "wav", "aac")
+            val exported = exporter.exportToDownloads(
+                sourceFile = outputFile,
+                isAudio = isAudioOutput,
+                splitSubfolders = settings.splitAudioVideoSubfolders
+            )
             val resolvedTitle = task.title.takeUnless { it.startsWith("http") }
                 ?: exported.displayName.substringBeforeLast('.')
 

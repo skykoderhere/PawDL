@@ -18,11 +18,12 @@ import java.io.File
 import kotlin.coroutines.resume
 
 /**
- * Clean wrapper around io.github.farimarwat:youtubedl-boom:1.0.24
+ * Clean wrapper around io.github.farimarwat:youtubedl-boom-lite:1.0.24
  * (packages: com.farimarwat.library.* and com.farimarwat.commons.*).
  * Supports real parsed format selection, bundled aria2c acceleration,
  * custom filename templates, metadata/thumbnail/subtitle embedding,
- * external JS runtime hook, optional per-domain cookies, and STABLE/NIGHTLY updates.
+ * external JS runtime hook, optional per-domain cookies, custom flags,
+ * and STABLE/NIGHTLY updates.
  */
 class YoutubeDlEngine(
     private val context: Context,
@@ -122,6 +123,13 @@ class YoutubeDlEngine(
                 }
 
                 applyCommonOptions(url, settings)
+
+                // Expert-only custom yt-dlp CLI flags
+                if (settings.expertMode && settings.customCommandFlags.isNotBlank()) {
+                    tokenizeCliFlags(settings.customCommandFlags).forEach { token ->
+                        addOption(token)
+                    }
+                }
             }
 
             val job = YoutubeDL.download(
@@ -284,6 +292,51 @@ class YoutubeDlEngine(
         val cookieFile = cookieStore.resolveCookieFileForUrl(url, settings)
         if (cookieFile != null) {
             addOption("--cookies", cookieFile.absolutePath)
+        }
+    }
+
+    companion object {
+        /**
+         * Quote-aware whitespace tokenizer for optional yt-dlp flags.
+         * Supports single quotes, double quotes, and backslash escapes.
+         */
+        fun tokenizeCliFlags(raw: String): List<String> {
+            val tokens = mutableListOf<String>()
+            val current = StringBuilder()
+            var inSingle = false
+            var inDouble = false
+            var escaped = false
+
+            for (ch in raw.trim()) {
+                when {
+                    escaped -> {
+                        current.append(ch)
+                        escaped = false
+                    }
+                    ch == '\\' && !inSingle -> {
+                        escaped = true
+                    }
+                    ch == '\'' && !inDouble -> {
+                        inSingle = !inSingle
+                    }
+                    ch == '"' && !inSingle -> {
+                        inDouble = !inDouble
+                    }
+                    ch.isWhitespace() && !inSingle && !inDouble -> {
+                        if (current.isNotEmpty()) {
+                            tokens.add(current.toString())
+                            current.clear()
+                        }
+                    }
+                    else -> {
+                        current.append(ch)
+                    }
+                }
+            }
+            if (current.isNotEmpty()) {
+                tokens.add(current.toString())
+            }
+            return tokens
         }
     }
 }

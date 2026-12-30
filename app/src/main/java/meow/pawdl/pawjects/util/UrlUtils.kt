@@ -5,14 +5,34 @@ import android.net.Uri
 enum class MediaPlatform(val label: String) {
     YOUTUBE("YouTube"),
     INSTAGRAM("Instagram"),
+    PAWGRAM("PawGram"),
     X("X"),
     REDDIT("Reddit"),
     TIKTOK("TikTok"),
-    GENERIC("Generic")
+    GENERIC("Link")
 }
 
 object UrlUtils {
     private val URL_REGEX = Regex("""https?://[^\s<>"{}|\\^`\[\]]+""", RegexOption.IGNORE_CASE)
+
+    private val BLOCKED_HOSTS = setOf(
+        "schemas.android.com",
+        "www.w3.org",
+        "w3.org",
+        "ns.adobe.com",
+        "xml.org",
+        "xmlns.com",
+        "localhost"
+    )
+
+    private val INSTAGRAM_AND_PAWGRAM_HOSTS = setOf(
+        "instagram.com",
+        "www.instagram.com",
+        "m.instagram.com",
+        "instagr.am",
+        "pawgram.app",
+        "www.pawgram.app"
+    )
 
     private val TRACKING_PARAM_EXACT = setOf(
         "si",
@@ -38,8 +58,29 @@ object UrlUtils {
 
     fun extractFirstUrl(rawText: String?): String? {
         if (rawText.isNullOrBlank()) return null
-        val match = URL_REGEX.find(rawText)?.value ?: return null
-        return match.trimEnd('.', ',', ';', ')', ']', '!', '?')
+        if (rawText.contains("xmlns:", ignoreCase = true)) return null
+        for (match in URL_REGEX.findAll(rawText)) {
+            val cleaned = match.value.trimEnd('"', '\'', '>', ')', ']', ',', '.', ';', '!', '?')
+            if (isValidMediaUrl(cleaned)) return cleaned
+        }
+        return null
+    }
+
+    fun isValidMediaUrl(urlString: String?): Boolean {
+        if (urlString.isNullOrBlank()) return false
+        val lower = urlString.lowercase()
+        if (lower.contains("xmlns:") || lower.endsWith("/apk/res/android")) return false
+        val uri = runCatching { Uri.parse(urlString) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        if (host.isBlank() || !host.contains('.')) return false
+        if (isBlockedHost(host)) return false
+        return true
+    }
+
+    private fun isBlockedHost(host: String): Boolean {
+        return BLOCKED_HOSTS.any { blocked -> host == blocked || host.endsWith(".$blocked") }
     }
 
     fun prepareUrl(rawText: String?, stripTracking: Boolean): String? {
@@ -73,8 +114,18 @@ object UrlUtils {
     }
 
     fun extractHost(urlString: String?): String? {
-        if (urlString.isNullOrBlank()) return null
-        return runCatching { Uri.parse(urlString).host?.lowercase()?.removePrefix("www.") }.getOrNull()
+        val valid = extractFirstUrl(urlString) ?: return null
+        return runCatching { Uri.parse(valid).host?.lowercase()?.trimEnd('.')?.removePrefix("www.") }.getOrNull()
+    }
+
+    fun isInstagramOrPawGramUrl(urlString: String?): Boolean {
+        val valid = extractFirstUrl(urlString) ?: return false
+        val host = runCatching { Uri.parse(valid).host?.lowercase()?.trimEnd('.') }.getOrNull()
+            ?: return false
+        return host in INSTAGRAM_AND_PAWGRAM_HOSTS ||
+            host.endsWith(".instagram.com") ||
+            host.endsWith(".instagr.am") ||
+            host.endsWith(".pawgram.app")
     }
 
     fun detectPlatform(urlString: String?): MediaPlatform {
@@ -84,6 +135,8 @@ object UrlUtils {
                 MediaPlatform.YOUTUBE
             host.endsWith("instagram.com") || host.endsWith("instagr.am") ->
                 MediaPlatform.INSTAGRAM
+            host.endsWith("pawgram.app") ->
+                MediaPlatform.PAWGRAM
             host == "x.com" || host.endsWith(".x.com") || host.endsWith("twitter.com") || host == "t.co" ->
                 MediaPlatform.X
             host.endsWith("reddit.com") || host == "redd.it" ->

@@ -18,5 +18,11 @@ local.properties
 debug.keystore
 .android-preview/
 
+# Ignore temporary platform attachment directories
+assets/public/aistudio/
+public/assets/aistudio/
+public/assets/ai-studio/
+*aistudio*
+
 # Allow tracking the static dummy CI keystore for consistent v1-v3 APK updates
 !signing/pawdl-static.jks

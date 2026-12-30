@@ -46,11 +46,11 @@ object AppUpdateChecker {
             val code = connection.responseCode
             if (code == HttpURLConnection.HTTP_NOT_FOUND) {
                 return@withContext AppUpdateResult.Failed(
-                    "No accessible release found at skykoderhere/PawDL (HTTP 404 — check if repo is public or has releases)"
+                    "No release found at skykoderhere/PawDL (HTTP 404)."
                 )
             }
             if (code !in 200..299) {
-                return@withContext AppUpdateResult.Failed("GitHub returned HTTP $code")
+                return@withContext AppUpdateResult.Failed("HTTP $code")
             }
 
             val body = connection.inputStream.bufferedReader().use { it.readText() }
