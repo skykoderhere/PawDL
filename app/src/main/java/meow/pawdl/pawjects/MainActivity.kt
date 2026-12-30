@@ -6,63 +6,89 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
 import meow.pawdl.pawjects.service.DownloadNotifications
 import meow.pawdl.pawjects.ui.PawDLViewModel
 import meow.pawdl.pawjects.ui.components.ShareDownloadSheet
 import meow.pawdl.pawjects.ui.screens.HomeScreen
 import meow.pawdl.pawjects.ui.screens.QueueScreen
 import meow.pawdl.pawjects.ui.screens.SettingsScreen
+import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.PawDLTheme
 
 object PawDLRoutes {
@@ -123,7 +149,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
@@ -136,11 +161,10 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
 
     val activeCount = remember(tasks) { tasks.count { it.parsedStatus.isActive } }
-    val navController = rememberNavController()
-    val backStackEntry by navController.currentBackStackEntryAsState()
-    val currentRoute = backStackEntry?.destination?.route ?: PawDLRoutes.HOME
+    var currentRoute by rememberSaveable { mutableStateOf(PawDLRoutes.HOME) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -159,6 +183,18 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
         block()
     }
 
+    fun selectTab(route: String) {
+        if (route != currentRoute) {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            currentRoute = route
+        }
+    }
+
+    // Back press on secondary tabs returns smoothly to Home
+    BackHandler(enabled = currentRoute != PawDLRoutes.HOME) {
+        selectTab(PawDLRoutes.HOME)
+    }
+
     LaunchedEffect(snackbarMessage) {
         val msg = snackbarMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
@@ -169,19 +205,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
         viewModel.refreshClipboardHint()
         val activity = context as? ComponentActivity
         if (activity?.intent?.getStringExtra(DownloadNotifications.EXTRA_OPEN_TAB) == "queue") {
-            navController.navigate(PawDLRoutes.QUEUE) {
-                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                launchSingleTop = true
-                restoreState = true
-            }
-        }
-    }
-
-    fun navigateToTab(route: String) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-            launchSingleTop = true
-            restoreState = true
+            currentRoute = PawDLRoutes.QUEUE
         }
     }
 
@@ -195,34 +219,11 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
-                    NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                        tonalElevation = 0.dp
-                    ) {
-                        NAV_TABS.forEach { tab ->
-                            val selected = currentRoute == tab.route
-                            val label = stringResource(tab.labelRes)
-                            NavigationBarItem(
-                                selected = selected,
-                                onClick = { navigateToTab(tab.route) },
-                                alwaysShowLabel = false,
-                                modifier = Modifier.testTag("nav_tab_${tab.route}"),
-                                icon = {
-                                    TooltipBox(
-                                        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-                                        tooltip = { PlainTooltip { Text(label) } },
-                                        state = rememberTooltipState()
-                                    ) {
-                                        TabIconWithBadge(
-                                            icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = label,
-                                            badgeCount = if (tab.route == PawDLRoutes.QUEUE) activeCount else 0
-                                        )
-                                    }
-                                }
-                            )
-                        }
-                    }
+                    ExpressiveBottomBar(
+                        currentRoute = currentRoute,
+                        activeCount = activeCount,
+                        onSelectTab = ::selectTab
+                    )
                 }
             }
         ) { innerPadding ->
@@ -240,14 +241,15 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             val label = stringResource(tab.labelRes)
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { navigateToTab(tab.route) },
+                                onClick = { selectTab(tab.route) },
                                 alwaysShowLabel = false,
                                 modifier = Modifier.testTag("nav_rail_${tab.route}"),
                                 icon = {
                                     TabIconWithBadge(
                                         icon = if (selected) tab.selectedIcon else tab.unselectedIcon,
                                         contentDescription = label,
-                                        badgeCount = if (tab.route == PawDLRoutes.QUEUE) activeCount else 0
+                                        badgeCount = if (tab.route == PawDLRoutes.QUEUE) activeCount else 0,
+                                        selected = selected
                                     )
                                 }
                             )
@@ -255,15 +257,30 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                     }
                 }
 
-                NavHost(
-                    navController = navController,
-                    startDestination = PawDLRoutes.HOME,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    composable(PawDLRoutes.HOME) {
-                        HomeScreen(
+                // Expressive directional fade + slide screen transitions
+                AnimatedContent(
+                    targetState = currentRoute,
+                    modifier = Modifier.weight(1f),
+                    transitionSpec = {
+                        val initialIndex = NAV_TABS.indexOfFirst { it.route == initialState }
+                        val targetIndex = NAV_TABS.indexOfFirst { it.route == targetState }
+                        val direction = if (targetIndex >= initialIndex) 1 else -1
+                        (fadeIn(PawDLMotion.effectsDefault()) +
+                            slideInHorizontally(PawDLMotion.spatialDefault()) { fullWidth ->
+                                direction * (fullWidth / 16)
+                            }) togetherWith
+                            (fadeOut(PawDLMotion.effectsFast()) +
+                                slideOutHorizontally(PawDLMotion.spatialDefault()) { fullWidth ->
+                                    -direction * (fullWidth / 16)
+                                })
+                    },
+                    label = "tab_content"
+                ) { route ->
+                    when (route) {
+                        PawDLRoutes.HOME -> HomeScreen(
                             state = homeState,
                             engineInitState = engineInitState,
+                            expertMode = settings.expertMode,
                             onUrlChange = viewModel::onUrlInputChange,
                             onPaste = viewModel::pasteIntoInput,
                             onClearUrl = viewModel::clearUrlInput,
@@ -288,11 +305,10 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onRetryEngineInit = viewModel::retryEngineInit,
                             onCopyEngineLog = viewModel::copyDiagnosticLog
                         )
-                    }
 
-                    composable(PawDLRoutes.QUEUE) {
-                        QueueScreen(
+                        PawDLRoutes.QUEUE -> QueueScreen(
                             tasks = tasks,
+                            expertMode = settings.expertMode,
                             onCancel = viewModel::cancelTask,
                             onRetry = { task ->
                                 ensureNotificationPermissionAndDownload {
@@ -306,15 +322,14 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onCopyError = viewModel::copyErrorLog,
                             onSendToBot = viewModel::sendToBot
                         )
-                    }
 
-                    composable(PawDLRoutes.SETTINGS) {
-                        SettingsScreen(
+                        else -> SettingsScreen(
                             settings = settings,
                             engineInitState = engineInitState,
                             updateState = updateState,
                             appReleaseState = appReleaseState,
                             cookieStatuses = cookieStatuses,
+                            onExpertModeChange = viewModel::setExpertMode,
                             onThemeModeChange = viewModel::setThemeMode,
                             onAmoledChange = viewModel::setAmoledBlack,
                             onDynamicColorChange = viewModel::setDynamicColor,
@@ -347,10 +362,10 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
         }
     }
 
-    // Compact Share Sheet flow when launched via ACTION_SEND (text/plain)
     homeState.sharedUrlForSheet?.let { sharedUrl ->
         ShareDownloadSheet(
             url = sharedUrl,
+            expertMode = settings.expertMode,
             selectedPreset = homeState.shareSheetPreset,
             selectedCustomFormat = homeState.shareSheetCustomFormat,
             infoState = homeState.shareSheetInfoState,
@@ -359,7 +374,7 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
             onDownload = {
                 ensureNotificationPermissionAndDownload {
                     viewModel.startDownloadFromShareSheet()
-                    navigateToTab(PawDLRoutes.QUEUE)
+                    selectTab(PawDLRoutes.QUEUE)
                 }
             },
             onSendToBot = viewModel::sendToBot,
@@ -369,12 +384,117 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     }
 }
 
+/**
+ * Compact docked tonal M3 Expressive bottom bar with icon-only tabs,
+ * sliding spring indicator pill (spatialDefault), and active icon pop (spatialFast).
+ */
+@Composable
+private fun ExpressiveBottomBar(
+    currentRoute: String,
+    activeCount: Int,
+    onSelectTab: (String) -> Unit
+) {
+    val selectedIndex = NAV_TABS.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 0.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .height(64.dp)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            val slotWidth = maxWidth / NAV_TABS.size
+            val pillWidth = 64.dp
+            val targetOffset = slotWidth * selectedIndex + (slotWidth - pillWidth) / 2
+            val animatedOffset by animateDpAsState(
+                targetValue = targetOffset,
+                animationSpec = PawDLMotion.spatialDefault(),
+                label = "nav_pill_offset"
+            )
+
+            // Sliding active indicator pill
+            Box(
+                modifier = Modifier
+                    .offset(x = animatedOffset)
+                    .width(pillWidth)
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                NAV_TABS.forEach { tab ->
+                    val isSelected = currentRoute == tab.route
+                    val label = stringResource(tab.labelRes)
+                    val tint by animateColorAsState(
+                        targetValue = if (isSelected) {
+                            MaterialTheme.colorScheme.onPrimaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        animationSpec = PawDLMotion.effectsFast(),
+                        label = "nav_icon_tint"
+                    )
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = label
+                                selected = isSelected
+                            }
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = null,
+                                role = Role.Tab,
+                                onClick = { onSelectTab(tab.route) }
+                            )
+                            .testTag("nav_tab_${tab.route}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TabIconWithBadge(
+                            icon = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
+                            contentDescription = label,
+                            badgeCount = if (tab.route == PawDLRoutes.QUEUE) activeCount else 0,
+                            selected = isSelected,
+                            tint = tint
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TabIconWithBadge(
     icon: ImageVector,
     contentDescription: String,
-    badgeCount: Int
+    badgeCount: Int,
+    selected: Boolean,
+    tint: androidx.compose.ui.graphics.Color = androidx.compose.material3.LocalContentColor.current
 ) {
+    val iconScale by animateFloatAsState(
+        targetValue = if (selected) 1.0f else 0.9f,
+        animationSpec = PawDLMotion.spatialFast(),
+        label = "nav_icon_scale"
+    )
+    val iconModifier = Modifier.graphicsLayer {
+        scaleX = iconScale
+        scaleY = iconScale
+    }
+
     if (badgeCount > 0) {
         BadgedBox(
             badge = {
@@ -382,13 +502,26 @@ private fun TabIconWithBadge(
                     containerColor = MaterialTheme.colorScheme.primary,
                     contentColor = MaterialTheme.colorScheme.onPrimary
                 ) {
-                    Text(badgeCount.toString())
+                    Text(
+                        text = badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum")
+                    )
                 }
             }
         ) {
-            Icon(imageVector = icon, contentDescription = contentDescription)
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = iconModifier
+            )
         }
     } else {
-        Icon(imageVector = icon, contentDescription = contentDescription)
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = tint,
+            modifier = iconModifier
+        )
     }
 }

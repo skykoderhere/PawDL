@@ -19,6 +19,7 @@ private val Context.pawdlDataStore: DataStore<Preferences> by preferencesDataSto
 
 class SettingsRepository(private val context: Context) {
     private object Keys {
+        val EXPERT_MODE = booleanPreferencesKey("expert_mode")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val AMOLED_BLACK = booleanPreferencesKey("amoled_black")
         val DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
@@ -46,6 +47,7 @@ class SettingsRepository(private val context: Context) {
         }
         .map { prefs ->
             PawDLSettings(
+                expertMode = prefs[Keys.EXPERT_MODE] ?: false,
                 themeMode = prefs[Keys.THEME_MODE]
                     ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                     ?: ThemeMode.DARK,
@@ -79,6 +81,10 @@ class SettingsRepository(private val context: Context) {
         }
 
     suspend fun current(): PawDLSettings = settings.first()
+
+    suspend fun setExpertMode(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.EXPERT_MODE] = enabled }
+    }
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.pawdlDataStore.edit { it[Keys.THEME_MODE] = mode.name }

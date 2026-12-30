@@ -2,16 +2,13 @@ package meow.pawdl.pawjects.ui.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import meow.pawdl.pawjects.data.preferences.ThemeMode
 
 private val AmoledDarkScheme = darkColorScheme(
@@ -21,20 +18,20 @@ private val AmoledDarkScheme = darkColorScheme(
     onPrimaryContainer = IceCyanSoft,
     secondary = IceCyanSoft,
     onSecondary = IceCyanDeep,
-    secondaryContainer = SurfaceHigh,
+    secondaryContainer = SurfaceContainerHighDark,
     onSecondaryContainer = DarkOnSurface,
     tertiary = StatusSuccess,
     background = AmoledBlack,
     onBackground = DarkOnSurface,
     surface = AmoledBlack,
     onSurface = DarkOnSurface,
-    surfaceVariant = SurfaceObsidian,
+    surfaceVariant = SurfaceContainerLowDark,
     onSurfaceVariant = DarkOnSurfaceMuted,
     surfaceContainerLowest = AmoledBlack,
-    surfaceContainerLow = SurfaceObsidian,
-    surfaceContainer = SurfaceElevated,
-    surfaceContainerHigh = SurfaceHigh,
-    surfaceContainerHighest = SurfaceHigh,
+    surfaceContainerLow = SurfaceContainerLowDark,
+    surfaceContainer = SurfaceContainerDark,
+    surfaceContainerHigh = SurfaceContainerHighDark,
+    surfaceContainerHighest = SurfaceContainerHighestDark,
     outline = DarkOutline,
     outlineVariant = DarkOutlineVariant,
     error = StatusError,
@@ -45,44 +42,37 @@ private val AmoledDarkScheme = darkColorScheme(
 private val SoftDarkScheme = AmoledDarkScheme.copy(
     background = SoftDarkBackground,
     surface = SoftDarkBackground,
+    surfaceVariant = SoftDarkContainerLow,
     surfaceContainerLowest = SoftDarkBackground,
-    surfaceContainerLow = SoftDarkSurface,
-    surfaceContainer = SoftDarkSurface,
-    surfaceContainerHigh = SoftDarkSurfaceHigh,
-    surfaceContainerHighest = SoftDarkSurfaceHigh
+    surfaceContainerLow = SoftDarkContainerLow,
+    surfaceContainer = SoftDarkContainer,
+    surfaceContainerHigh = SoftDarkContainerHigh,
+    surfaceContainerHighest = SoftDarkContainerHighest
 )
 
 private val PawDLLightScheme = lightColorScheme(
     primary = LightCyanPrimary,
-    onPrimary = LightSurface,
+    onPrimary = LightContainerLowest,
     primaryContainer = LightCyanContainer,
     onPrimaryContainer = LightCyanOnContainer,
     secondary = LightCyanPrimary,
-    onSecondary = LightSurface,
-    secondaryContainer = LightSurfaceMuted,
+    onSecondary = LightContainerLowest,
+    secondaryContainer = LightContainerHigh,
     onSecondaryContainer = LightOnSurface,
     background = LightBackground,
     onBackground = LightOnSurface,
     surface = LightBackground,
     onSurface = LightOnSurface,
-    surfaceVariant = LightSurfaceMuted,
+    surfaceVariant = LightContainer,
     onSurfaceVariant = LightOnSurfaceMuted,
-    surfaceContainerLowest = LightSurface,
-    surfaceContainerLow = LightSurface,
-    surfaceContainer = LightSurface,
-    surfaceContainerHigh = LightSurfaceMuted,
-    surfaceContainerHighest = LightSurfaceMuted,
+    surfaceContainerLowest = LightContainerLowest,
+    surfaceContainerLow = LightContainerLow,
+    surfaceContainer = LightContainer,
+    surfaceContainerHigh = LightContainerHigh,
+    surfaceContainerHighest = LightContainerHighest,
     outline = LightOutline,
-    outlineVariant = LightOutline,
+    outlineVariant = LightContainerHigh,
     error = StatusError
-)
-
-val PawDLShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(18.dp),
-    extraLarge = RoundedCornerShape(24.dp)
 )
 
 @Composable
@@ -108,14 +98,18 @@ fun PawDLTheme(
         else -> PawDLLightScheme
     }
 
+    // Preserve true AMOLED #000000 -> #0E0E11 -> #151519 -> #1D1D23 -> #26262E ladder
+    // even when dynamic Monet accent colors are enabled.
     val colorScheme = if (isDark && amoledBlack) {
         baseScheme.copy(
             background = AmoledBlack,
             surface = AmoledBlack,
+            surfaceVariant = SurfaceContainerLowDark,
             surfaceContainerLowest = AmoledBlack,
-            surfaceContainerLow = SurfaceObsidian,
-            surfaceContainer = SurfaceElevated,
-            surfaceContainerHigh = SurfaceHigh
+            surfaceContainerLow = SurfaceContainerLowDark,
+            surfaceContainer = SurfaceContainerDark,
+            surfaceContainerHigh = SurfaceContainerHighDark,
+            surfaceContainerHighest = SurfaceContainerHighestDark
         )
     } else {
         baseScheme

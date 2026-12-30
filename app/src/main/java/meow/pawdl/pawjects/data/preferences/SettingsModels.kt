@@ -39,15 +39,26 @@ enum class CookieDomain(val domainKey: String, val label: String, val hostSuffix
 
 object FilenameTemplates {
     const val DEFAULT = "%(title).80B [%(id)s].%(ext)s"
+    const val TITLE_ONLY = "%(title).100B.%(ext)s"
+    const val CREATOR_TITLE = "%(uploader).30B - %(title).70B.%(ext)s"
+    const val DATE_TITLE = "%(upload_date)s - %(title).70B.%(ext)s"
+
+    val SIMPLE_PRESETS = listOf(
+        "Title only" to TITLE_ONLY,
+        "Creator - Title" to CREATOR_TITLE,
+        "Date - Title" to DATE_TITLE
+    )
+
     val PRESETS = listOf(
         "Title + ID" to DEFAULT,
-        "Title only" to "%(title).100B.%(ext)s",
-        "Uploader - Title" to "%(uploader).30B - %(title).70B.%(ext)s",
-        "Date - Title" to "%(upload_date)s - %(title).70B.%(ext)s"
+        "Title only" to TITLE_ONLY,
+        "Creator - Title" to CREATOR_TITLE,
+        "Date - Title" to DATE_TITLE
     )
 }
 
 data class PawDLSettings(
+    val expertMode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
     val amoledBlack: Boolean = true,
     val dynamicColor: Boolean = false,

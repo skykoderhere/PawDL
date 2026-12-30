@@ -1,15 +1,27 @@
 package meow.pawdl.pawjects.ui.components
 
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AudioFile
@@ -17,25 +29,38 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Sd
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.ui.theme.PawDLMotion
+import meow.pawdl.pawjects.ui.theme.groupedItemShape
 
 @Composable
 fun SectionHeader(
@@ -46,34 +71,240 @@ fun SectionHeader(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 8.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
             text = title.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.6.sp
+            ),
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         trailing?.invoke()
     }
 }
 
+/**
+ * Pure tonal container surface with zero redundant 1dp borders.
+ * Visual separation comes directly from the AMOLED tonal elevation ladder.
+ */
 @Composable
 fun TonalPanel(
     modifier: Modifier = Modifier,
-    borderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+    shape: Shape = RoundedCornerShape(24.dp),
     containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
     content: @Composable () -> Unit
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
+        shape = shape,
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
         tonalElevation = 0.dp,
         content = content
     )
+}
+
+/**
+ * Connected / grouped card item for authentic M3 Expressive stacked settings & lists.
+ */
+@Composable
+fun GroupedSurfaceItem(
+    index: Int,
+    count: Int,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainer,
+    outer: Dp = 24.dp,
+    inner: Dp = 6.dp,
+    content: @Composable () -> Unit
+) {
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = groupedItemShape(index = index, count = count, outer = outer, inner = inner),
+        color = containerColor,
+        tonalElevation = 0.dp,
+        content = content
+    )
+}
+
+/**
+ * M3 Expressive filled button with spring scale (1f -> 0.97f) and corner morph (16.dp -> 24.dp).
+ */
+@Composable
+fun ExpressiveButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    idleCorner: Dp = 16.dp,
+    pressedCorner: Dp = 24.dp,
+    colors: ButtonColors = ButtonDefaults.buttonColors(
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    ),
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+    content: @Composable RowScope.() -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) pressedCorner else idleCorner,
+        animationSpec = PawDLMotion.spatialFast(),
+        label = "btn_corner"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = PawDLMotion.spatialFast(),
+        label = "btn_scale"
+    )
+
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(corner),
+        colors = colors,
+        elevation = ButtonDefaults.buttonElevation(0.dp, 0.dp, 0.dp, 0.dp, 0.dp),
+        contentPadding = contentPadding,
+        modifier = modifier.graphicsLayer {
+            scaleX = scale
+            scaleY = scale
+        },
+        content = content
+    )
+}
+
+/**
+ * M3 Expressive tonal secondary button with zero border clutter and spring press morph.
+ */
+@Composable
+fun ExpressiveTonalButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    idleCorner: Dp = 16.dp,
+    pressedCorner: Dp = 24.dp,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    contentPadding: PaddingValues = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+    content: @Composable RowScope.() -> Unit
+) {
+    ExpressiveButton(
+        onClick = onClick,
+        modifier = modifier,
+        enabled = enabled,
+        idleCorner = idleCorner,
+        pressedCorner = pressedCorner,
+        colors = ButtonDefaults.buttonColors(
+            containerColor = containerColor,
+            contentColor = contentColor,
+            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        ),
+        contentPadding = contentPadding,
+        content = content
+    )
+}
+
+/**
+ * Compact M3 Expressive segmented choice row with pill morphing and spring feedback.
+ */
+@Composable
+fun <T> ExpressiveSegmentedRow(
+    items: List<T>,
+    selectedItem: T,
+    labelFor: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    testTagPrefix: String = "seg"
+) {
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(24.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerLow)
+            .padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        items.forEachIndexed { index, item ->
+            val selected = item == selectedItem
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+            val bgColor by animateColorAsState(
+                targetValue = when {
+                    selected -> MaterialTheme.colorScheme.primaryContainer
+                    pressed -> MaterialTheme.colorScheme.surfaceContainerHigh
+                    else -> Color.Transparent
+                },
+                animationSpec = PawDLMotion.effectsFast(),
+                label = "seg_bg"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = PawDLMotion.effectsFast(),
+                label = "seg_fg"
+            )
+            val corner by animateDpAsState(
+                targetValue = when {
+                    pressed -> 24.dp
+                    selected -> 20.dp
+                    else -> 12.dp
+                },
+                animationSpec = PawDLMotion.spatialFast(),
+                label = "seg_corner"
+            )
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.96f else 1f,
+                animationSpec = PawDLMotion.spatialFast(),
+                label = "seg_scale"
+            )
+            val label = labelFor(item)
+
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(RoundedCornerShape(corner))
+                    .background(bgColor)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null
+                    ) {
+                        if (!selected) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(item)
+                        }
+                    }
+                    .testTag("${testTagPrefix}_${label.lowercase().replace(' ', '_')}"),
+                contentAlignment = Alignment.Center
+            ) {
+                CompositionLocalProvider(LocalContentColor provides contentColor) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -83,16 +314,15 @@ fun PlatformTag(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -105,16 +335,15 @@ fun StatusPill(
 ) {
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(6.dp),
-        color = color.copy(alpha = 0.14f),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.35f))
+        shape = CircleShape,
+        color = color.copy(alpha = 0.16f)
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
             color = color,
             maxLines = 1,
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
         )
     }
 }
@@ -133,6 +362,7 @@ fun FormatChipRow(
     onSelect: (FormatPreset) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val haptics = LocalHapticFeedback.current
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -141,39 +371,89 @@ fun FormatChipRow(
     ) {
         FormatPreset.entries.forEach { preset ->
             val selected = preset == selectedPreset
-            FilterChip(
-                selected = selected,
-                onClick = { onSelect(preset) },
-                modifier = Modifier.testTag("format_chip_${preset.id}"),
-                label = {
-                    Text(
-                        text = preset.label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
-                    )
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+
+            val corner by animateDpAsState(
+                targetValue = when {
+                    pressed -> 24.dp
+                    selected -> 20.dp
+                    else -> 12.dp
                 },
-                leadingIcon = {
+                animationSpec = PawDLMotion.spatialFast(),
+                label = "chip_corner"
+            )
+            val bgColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.primaryContainer
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHigh
+                },
+                animationSpec = PawDLMotion.effectsFast(),
+                label = "chip_bg"
+            )
+            val fgColor by animateColorAsState(
+                targetValue = if (selected) {
+                    MaterialTheme.colorScheme.onPrimaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                animationSpec = PawDLMotion.effectsFast(),
+                label = "chip_fg"
+            )
+            val chipScale by animateFloatAsState(
+                targetValue = if (pressed) 0.95f else 1f,
+                animationSpec = PawDLMotion.spatialFast(),
+                label = "chip_scale"
+            )
+            val iconScale by animateFloatAsState(
+                targetValue = if (selected) 1.12f else 0.92f,
+                animationSpec = PawDLMotion.spatialFast(),
+                label = "chip_icon_scale"
+            )
+
+            Surface(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .graphicsLayer {
+                        scaleX = chipScale
+                        scaleY = chipScale
+                    }
+                    .testTag("format_chip_${preset.id}"),
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onSelect(preset)
+                },
+                interactionSource = interactionSource,
+                shape = RoundedCornerShape(corner),
+                color = bgColor,
+                contentColor = fgColor,
+                tonalElevation = 0.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
                     Icon(
                         imageVector = preset.icon(),
                         contentDescription = null,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier
+                            .size(17.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            }
                     )
-                },
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    selectedLeadingIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                    labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    iconColor = MaterialTheme.colorScheme.onSurfaceVariant
-                ),
-                border = FilterChipDefaults.filterChipBorder(
-                    enabled = true,
-                    selected = selected,
-                    borderColor = MaterialTheme.colorScheme.outlineVariant,
-                    selectedBorderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                )
-            )
+                    Text(
+                        text = preset.label,
+                        style = MaterialTheme.typography.labelMedium.copy(
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                        ),
+                        maxLines = 1
+                    )
+                }
+            }
         }
     }
 }
@@ -182,51 +462,73 @@ fun FormatChipRow(
 fun BotHandoffChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "@PawDownloaderRobot"
+    label: String = "Send to @PawDownloaderRobot"
 ) {
-    AssistChip(
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val corner by animateDpAsState(
+        targetValue = if (pressed) 24.dp else 14.dp,
+        animationSpec = PawDLMotion.spatialFast(),
+        label = "bot_corner"
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = PawDLMotion.spatialFast(),
+        label = "bot_scale"
+    )
+
+    Surface(
         onClick = onClick,
-        modifier = modifier.testTag("send_to_bot_chip"),
-        label = {
+        interactionSource = interactionSource,
+        shape = RoundedCornerShape(corner),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .testTag("send_to_bot_chip")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_telegram),
+                contentDescription = "Send to @PawDownloaderRobot",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-        },
-        leadingIcon = {
-            Icon(
-                painter = painterResource(R.drawable.ic_telegram),
-                contentDescription = "Send to @PawDownloaderRobot",
-                modifier = Modifier.size(16.dp)
-            )
-        },
-        colors = AssistChipDefaults.assistChipColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            labelColor = MaterialTheme.colorScheme.onSurface,
-            leadingIconContentColor = MaterialTheme.colorScheme.primary
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
-    )
+        }
+    }
 }
 
 @Composable
 fun BrandMarkHeader(
+    title: String = "PawDL",
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 4.dp),
+            .padding(horizontal = 4.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "PawDL",
-                style = MaterialTheme.typography.titleLarge,
+                text = title,
+                style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onBackground
             )
             if (!subtitle.isNullOrBlank()) {

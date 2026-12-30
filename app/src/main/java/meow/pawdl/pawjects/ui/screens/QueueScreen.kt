@@ -1,7 +1,13 @@
 package meow.pawdl.pawjects.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +19,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -22,30 +29,30 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.DeleteOutline
-import androidx.compose.material.icons.outlined.DownloadDone
-import androidx.compose.material.icons.outlined.Inbox
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DownloadDone
+import androidx.compose.material.icons.rounded.Inbox
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -56,9 +63,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -70,13 +79,14 @@ import meow.pawdl.pawjects.ui.components.PlatformTag
 import meow.pawdl.pawjects.ui.components.SectionHeader
 import meow.pawdl.pawjects.ui.components.StatusPill
 import meow.pawdl.pawjects.ui.components.TonalPanel
+import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.ui.theme.StatusSuccess
 import meow.pawdl.pawjects.ui.theme.StatusWarning
 
 private enum class StatusFilter(val label: String) {
     ALL("All"),
-    COMPLETED("Done"),
+    COMPLETED("Saved"),
     FAILED("Failed"),
     CANCELLED("Cancelled")
 }
@@ -85,6 +95,7 @@ private enum class StatusFilter(val label: String) {
 @Composable
 fun QueueScreen(
     tasks: List<DownloadTaskEntity>,
+    expertMode: Boolean,
     onCancel: (String) -> Unit,
     onRetry: (DownloadTaskEntity) -> Unit,
     onOpen: (DownloadTaskEntity) -> Unit,
@@ -136,6 +147,7 @@ fun QueueScreen(
                 pendingDeleteTask = null
                 alsoDeleteFile = false
             },
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
             title = { Text(stringResource(R.string.delete_dialog_title)) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -193,16 +205,17 @@ fun QueueScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
+            item(key = "header") {
                 BrandMarkHeader(
-                    subtitle = "${tasks.size} items",
+                    title = "Queue",
+                    subtitle = if (expertMode) "${tasks.size} items" else null,
                     trailing = {
                         if (totalHistoryCount > 0) {
                             TextButton(
                                 onClick = onClearHistory,
                                 modifier = Modifier.testTag("clear_history_button")
                             ) {
-                                Text("Clear history", style = MaterialTheme.typography.labelMedium)
+                                Text("Clear", style = MaterialTheme.typography.labelLarge)
                             }
                         }
                     }
@@ -210,69 +223,83 @@ fun QueueScreen(
             }
 
             if (tasks.isEmpty()) {
-                item {
-                    TonalPanel(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 36.dp, horizontal = 16.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Inbox,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = stringResource(R.string.queue_empty_title),
-                                style = MaterialTheme.typography.titleMedium
-                            )
-                            Text(
-                                text = stringResource(R.string.queue_empty_subtitle),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                item(key = "empty") {
+                    AnimatedVisibility(
+                        visible = true,
+                        enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault())
+                    ) {
+                        TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 44.dp, horizontal = 20.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Inbox,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.75f),
+                                    modifier = Modifier.size(36.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.queue_empty_title),
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = stringResource(R.string.queue_empty_subtitle),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }
             } else {
                 if (activeTasks.isNotEmpty()) {
-                    item {
+                    item(key = "active_header") {
                         SectionHeader(title = "${stringResource(R.string.queue_active_header)} (${activeTasks.size})")
                     }
                     items(activeTasks, key = { it.id }) { task ->
                         ActiveTaskCard(
                             task = task,
-                            onCancel = { onCancel(task.id) }
+                            expertMode = expertMode,
+                            onCancel = { onCancel(task.id) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = PawDLMotion.effectsDefault(),
+                                placementSpec = PawDLMotion.spatialDefault(),
+                                fadeOutSpec = PawDLMotion.effectsFast()
+                            )
                         )
                     }
                 }
 
                 if (totalHistoryCount > 0) {
-                    item {
+                    item(key = "history_header") {
                         SectionHeader(title = "${stringResource(R.string.queue_history_header)} (${filteredHistory.size})")
                     }
 
-                    item {
+                    item(key = "filters") {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(
+                            TextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .clip(RoundedCornerShape(16.dp))
                                     .testTag("queue_search_field"),
                                 singleLine = true,
+                                textStyle = MaterialTheme.typography.bodyMedium,
                                 placeholder = {
                                     Text(
-                                        text = "Search title, URL, or platform…",
-                                        style = MaterialTheme.typography.bodySmall
+                                        text = "Search downloads…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Search,
+                                        imageVector = Icons.Rounded.Search,
                                         contentDescription = null,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -281,19 +308,19 @@ fun QueueScreen(
                                     if (searchQuery.isNotBlank()) {
                                         IconButton(onClick = { searchQuery = "" }) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Close,
+                                                imageVector = Icons.Rounded.Close,
                                                 contentDescription = "Clear search",
                                                 modifier = Modifier.size(16.dp)
                                             )
                                         }
                                     }
                                 },
-                                shape = RoundedCornerShape(10.dp),
-                                colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = MaterialTheme.colorScheme.primary,
-                                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                                shape = RoundedCornerShape(16.dp),
+                                colors = TextFieldDefaults.colors(
                                     focusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent
                                 )
                             )
 
@@ -301,24 +328,24 @@ fun QueueScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 StatusFilter.entries.forEach { filter ->
-                                    FilterChip(
+                                    TonalFilterPill(
+                                        label = filter.label,
                                         selected = statusFilter == filter,
                                         onClick = { statusFilter = filter },
-                                        label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
-                                        modifier = Modifier.testTag("queue_status_${filter.name.lowercase()}")
+                                        testTag = "queue_status_${filter.name.lowercase()}"
                                     )
                                 }
                                 if (availablePlatforms.size > 1) {
                                     availablePlatforms.forEach { platform ->
                                         val selected = platformFilter == platform
-                                        FilterChip(
+                                        TonalFilterPill(
+                                            label = platform,
                                             selected = selected,
                                             onClick = { platformFilter = if (selected) null else platform },
-                                            label = { Text(platform, style = MaterialTheme.typography.labelMedium) },
-                                            modifier = Modifier.testTag("queue_platform_${platform.lowercase()}")
+                                            testTag = "queue_platform_${platform.lowercase()}"
                                         )
                                     }
                                 }
@@ -327,17 +354,17 @@ fun QueueScreen(
                     }
 
                     if (filteredHistory.isEmpty()) {
-                        item {
+                        item(key = "no_matches") {
                             TonalPanel(modifier = Modifier.fillMaxWidth()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(16.dp),
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "No matching history items",
+                                        text = "No matching downloads",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -348,7 +375,7 @@ fun QueueScreen(
                                             platformFilter = null
                                         }
                                     ) {
-                                        Text("Reset filters")
+                                        Text("Reset")
                                     }
                                 }
                             }
@@ -357,6 +384,7 @@ fun QueueScreen(
                         items(filteredHistory, key = { it.id }) { task ->
                             SwipeableHistoryTaskCard(
                                 task = task,
+                                expertMode = expertMode,
                                 onOpen = { onOpen(task) },
                                 onShare = { onShare(task) },
                                 onRetry = { onRetry(task) },
@@ -365,7 +393,12 @@ fun QueueScreen(
                                 onDeleteRequest = {
                                     alsoDeleteFile = false
                                     pendingDeleteTask = task
-                                }
+                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = PawDLMotion.effectsDefault(),
+                                    placementSpec = PawDLMotion.spatialDefault(),
+                                    fadeOutSpec = PawDLMotion.effectsFast()
+                                )
                             )
                         }
                     }
@@ -375,16 +408,68 @@ fun QueueScreen(
     }
 }
 
+@Composable
+private fun TonalFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val bgColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = PawDLMotion.effectsFast(),
+        label = "filter_bg"
+    )
+    val fgColor by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = PawDLMotion.effectsFast(),
+        label = "filter_fg"
+    )
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(if (selected) 20.dp else 12.dp),
+        color = bgColor,
+        contentColor = fgColor,
+        modifier = Modifier
+            .heightIn(min = 48.dp)
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold
+                ),
+                maxLines = 1
+            )
+        }
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableHistoryTaskCard(
     task: DownloadTaskEntity,
+    expertMode: Boolean,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRetry: () -> Unit,
     onCopyError: () -> Unit,
     onSendToBot: () -> Unit,
-    onDeleteRequest: () -> Unit
+    onDeleteRequest: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isCompleted = task.parsedStatus == DownloadStatus.COMPLETED
     val dismissState = rememberSwipeToDismissBoxState(
@@ -405,14 +490,16 @@ private fun SwipeableHistoryTaskCard(
 
     SwipeToDismissBox(
         state = dismissState,
+        modifier = modifier,
         backgroundContent = {
             val direction = dismissState.dismissDirection
             val bgColor by animateColorAsState(
                 targetValue = when (direction) {
-                    SwipeToDismissBoxValue.EndToStart -> StatusError.copy(alpha = 0.22f)
-                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                    SwipeToDismissBoxValue.EndToStart -> StatusError.copy(alpha = 0.24f)
+                    SwipeToDismissBoxValue.StartToEnd -> MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
                     SwipeToDismissBoxValue.Settled -> Color.Transparent
                 },
+                animationSpec = PawDLMotion.effectsFast(),
                 label = "swipe_bg"
             )
             val alignment = when (direction) {
@@ -422,19 +509,19 @@ private fun SwipeableHistoryTaskCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(bgColor)
                     .padding(horizontal = 20.dp),
                 contentAlignment = alignment
             ) {
                 when (direction) {
                     SwipeToDismissBoxValue.EndToStart -> Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
+                        imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = stringResource(R.string.action_delete),
                         tint = StatusError
                     )
                     SwipeToDismissBoxValue.StartToEnd -> Icon(
-                        imageVector = if (isCompleted) Icons.Outlined.Share else Icons.Outlined.Refresh,
+                        imageVector = if (isCompleted) Icons.Rounded.Share else Icons.Rounded.Refresh,
                         contentDescription = if (isCompleted) {
                             stringResource(R.string.action_share)
                         } else {
@@ -449,6 +536,7 @@ private fun SwipeableHistoryTaskCard(
         content = {
             HistoryTaskCard(
                 task = task,
+                expertMode = expertMode,
                 onOpen = onOpen,
                 onShare = onShare,
                 onRetry = onRetry,
@@ -463,19 +551,34 @@ private fun SwipeableHistoryTaskCard(
 @Composable
 private fun ActiveTaskCard(
     task: DownloadTaskEntity,
-    onCancel: () -> Unit
+    expertMode: Boolean,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val targetProgress = (task.progress / 100f).coerceIn(0f, 1f)
+    val animatedProgress by animateFloatAsState(
+        targetValue = targetProgress,
+        animationSpec = PawDLMotion.spatialDefault(),
+        label = "task_progress"
+    )
+    val stateLabel = if (task.parsedStatus == DownloadStatus.QUEUED) "Queued" else "Downloading"
+    val stateColor = if (task.parsedStatus == DownloadStatus.QUEUED) {
+        StatusWarning
+    } else {
+        MaterialTheme.colorScheme.primary
+    }
+
     TonalPanel(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .animateContentSize(),
-        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+            .animateContentSize(PawDLMotion.spatialDefault()),
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -483,26 +586,23 @@ private fun ActiveTaskCard(
             ) {
                 Column(
                     modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PlatformTag(label = task.platform)
-                        Text(
-                            text = task.formatLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        StatusPill(
-                            text = if (task.parsedStatus == DownloadStatus.QUEUED) "Queued" else "Running",
-                            color = if (task.parsedStatus == DownloadStatus.QUEUED) {
-                                StatusWarning
-                            } else {
-                                MaterialTheme.colorScheme.primary
-                            }
-                        )
+                        StatusPill(text = stateLabel, color = stateColor)
+                        if (expertMode) {
+                            PlatformTag(label = task.platform)
+                            Text(
+                                text = task.customFormatSelector ?: task.formatLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Text(
                         text = task.title,
@@ -516,7 +616,7 @@ private fun ActiveTaskCard(
                     modifier = Modifier.testTag("cancel_task_${task.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Close,
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_cancel),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -525,34 +625,43 @@ private fun ActiveTaskCard(
 
             if (task.progress >= 0) {
                 LinearProgressIndicator(
-                    progress = { (task.progress / 100f).coerceIn(0f, 1f) },
+                    progress = { animatedProgress },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round
                 )
             } else {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
+                        .height(6.dp)
+                        .clip(RoundedCornerShape(3.dp)),
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    strokeCap = StrokeCap.Round
                 )
             }
 
-            val meta = buildList {
-                if (task.progress >= 0) add("${task.progress}%") else add("Preparing…")
-                if (!task.speedText.isNullOrBlank()) add(task.speedText)
-                if (!task.etaText.isNullOrBlank()) add("ETA ${task.etaText}")
-            }.joinToString(" · ")
+            val meta = if (expertMode) {
+                buildList {
+                    if (task.progress >= 0) add("${task.progress}%") else add("Preparing…")
+                    if (!task.speedText.isNullOrBlank()) add(task.speedText)
+                    if (!task.etaText.isNullOrBlank()) add("ETA ${task.etaText}")
+                }.joinToString(" · ")
+            } else {
+                if (task.progress >= 0) "${task.progress}%" else "Preparing…"
+            }
 
             Text(
                 text = meta,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
@@ -562,6 +671,7 @@ private fun ActiveTaskCard(
 @Composable
 private fun HistoryTaskCard(
     task: DownloadTaskEntity,
+    expertMode: Boolean,
     onOpen: () -> Unit,
     onShare: () -> Unit,
     onRetry: () -> Unit,
@@ -570,6 +680,13 @@ private fun HistoryTaskCard(
     onDeleteRequest: () -> Unit
 ) {
     val status = task.parsedStatus
+    val statusLabel = when (status) {
+        DownloadStatus.COMPLETED -> "Saved"
+        DownloadStatus.FAILED -> "Failed"
+        DownloadStatus.CANCELLED -> "Cancelled"
+        DownloadStatus.QUEUED -> "Queued"
+        DownloadStatus.RUNNING -> "Downloading"
+    }
     val statusColor = when (status) {
         DownloadStatus.COMPLETED -> StatusSuccess
         DownloadStatus.FAILED -> StatusError
@@ -581,12 +698,12 @@ private fun HistoryTaskCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
+                .padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!task.thumbnailUrl.isNullOrBlank()) {
@@ -596,7 +713,7 @@ private fun HistoryTaskCard(
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
                             .size(56.dp)
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(14.dp))
                     )
                 }
                 Column(
@@ -607,16 +724,17 @@ private fun HistoryTaskCard(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        PlatformTag(label = task.platform)
-                        Text(
-                            text = task.formatLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        StatusPill(
-                            text = status.name.lowercase().replaceFirstChar { it.uppercase() },
-                            color = statusColor
-                        )
+                        StatusPill(text = statusLabel, color = statusColor)
+                        if (expertMode) {
+                            PlatformTag(label = task.platform)
+                            Text(
+                                text = task.customFormatSelector ?: task.formatLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     Text(
                         text = task.title,
@@ -624,17 +742,25 @@ private fun HistoryTaskCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (!task.outputFileName.isNullOrBlank() && status == DownloadStatus.COMPLETED) {
+                    AnimatedVisibility(
+                        visible = status == DownloadStatus.COMPLETED && !task.outputFileName.isNullOrBlank(),
+                        enter = fadeIn(PawDLMotion.effectsDefault()),
+                        exit = fadeOut(PawDLMotion.effectsFast())
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Outlined.DownloadDone,
+                                imageVector = Icons.Rounded.DownloadDone,
                                 contentDescription = null,
                                 tint = StatusSuccess,
-                                modifier = Modifier.size(13.dp)
+                                modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = "Downloads/PawDL/${task.outputFileName}",
+                                text = if (expertMode && !task.outputUri.isNullOrBlank()) {
+                                    task.outputUri
+                                } else {
+                                    "Downloads/PawDL/${task.outputFileName.orEmpty()}"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
@@ -647,10 +773,10 @@ private fun HistoryTaskCard(
 
             if (status == DownloadStatus.FAILED && !task.errorMessage.isNullOrBlank()) {
                 Text(
-                    text = task.errorMessage,
+                    text = if (expertMode) task.errorMessage else "Download failed. Tap retry or send to @PawDownloaderRobot.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusError,
-                    maxLines = 3,
+                    maxLines = if (expertMode) 4 else 2,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -667,7 +793,7 @@ private fun HistoryTaskCard(
                             modifier = Modifier.testTag("open_task_${task.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                                 contentDescription = stringResource(R.string.action_open),
                                 modifier = Modifier.size(20.dp)
                             )
@@ -677,7 +803,7 @@ private fun HistoryTaskCard(
                             modifier = Modifier.testTag("share_task_${task.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Share,
+                                imageVector = Icons.Rounded.Share,
                                 contentDescription = stringResource(R.string.action_share),
                                 modifier = Modifier.size(20.dp)
                             )
@@ -689,7 +815,7 @@ private fun HistoryTaskCard(
                             modifier = Modifier.testTag("retry_task_${task.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Refresh,
+                                imageVector = Icons.Rounded.Refresh,
                                 contentDescription = stringResource(R.string.action_retry),
                                 modifier = Modifier.size(20.dp)
                             )
@@ -699,19 +825,19 @@ private fun HistoryTaskCard(
                             modifier = Modifier.testTag("bot_task_${task.id}")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.Send,
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = stringResource(R.string.action_send_bot),
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        if (status == DownloadStatus.FAILED) {
+                        if (expertMode && status == DownloadStatus.FAILED) {
                             IconButton(
                                 onClick = onCopyError,
                                 modifier = Modifier.testTag("copy_error_${task.id}")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Outlined.ContentCopy,
+                                    imageVector = Icons.Rounded.ContentCopy,
                                     contentDescription = stringResource(R.string.action_copy_error),
                                     modifier = Modifier.size(19.dp)
                                 )
@@ -725,7 +851,7 @@ private fun HistoryTaskCard(
                     modifier = Modifier.testTag("delete_task_${task.id}")
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.DeleteOutline,
+                        imageVector = Icons.Rounded.DeleteOutline,
                         contentDescription = stringResource(R.string.action_delete),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(20.dp)

@@ -1,5 +1,10 @@
 package meow.pawdl.pawjects.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,11 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
@@ -26,6 +29,8 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -35,6 +40,7 @@ import meow.pawdl.pawjects.engine.FormatPreset
 import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.ui.InfoFetchState
 import meow.pawdl.pawjects.ui.screens.MediaPreviewCard
+import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.util.UrlUtils
 
@@ -42,6 +48,7 @@ import meow.pawdl.pawjects.util.UrlUtils
 @Composable
 fun ShareDownloadSheet(
     url: String,
+    expertMode: Boolean,
     selectedPreset: FormatPreset,
     selectedCustomFormat: ParsedMediaFormat?,
     infoState: InfoFetchState,
@@ -53,7 +60,12 @@ fun ShareDownloadSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val ctaFormatLabel = selectedCustomFormat?.displayTitle ?: selectedPreset.label
+    val haptics = LocalHapticFeedback.current
+    val ctaFormatLabel = if (expertMode) {
+        selectedCustomFormat?.displayTitle ?: selectedPreset.label
+    } else {
+        selectedPreset.label
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -76,7 +88,9 @@ fun ShareDownloadSheet(
                     text = stringResource(R.string.share_sheet_title),
                     style = MaterialTheme.typography.titleMedium
                 )
-                PlatformTag(label = UrlUtils.detectPlatform(url).label)
+                if (expertMode) {
+                    PlatformTag(label = UrlUtils.detectPlatform(url).label)
+                }
             }
 
             Text(
@@ -90,15 +104,21 @@ fun ShareDownloadSheet(
             when (infoState) {
                 is InfoFetchState.Loading -> LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 is InfoFetchState.Loaded -> {
-                    MediaPreviewCard(info = infoState.info)
-                    AdvancedFormatsPicker(
-                        formats = infoState.info.formats,
-                        selectedFormat = selectedCustomFormat,
-                        onSelectFormat = onSelectCustomFormat
-                    )
+                    MediaPreviewCard(info = infoState.info, expertMode = expertMode)
+                    AnimatedVisibility(
+                        visible = expertMode,
+                        enter = expandVertically(PawDLMotion.spatialDefault()) + fadeIn(PawDLMotion.effectsDefault()),
+                        exit = shrinkVertically(PawDLMotion.spatialDefault()) + fadeOut(PawDLMotion.effectsFast())
+                    ) {
+                        AdvancedFormatsPicker(
+                            formats = infoState.info.formats,
+                            selectedFormat = selectedCustomFormat,
+                            onSelectFormat = onSelectCustomFormat
+                        )
+                    }
                 }
                 is InfoFetchState.Error -> Text(
-                    text = infoState.message,
+                    text = if (expertMode) infoState.message else "Couldn't load preview. You can still download or use @PawDownloaderRobot.",
                     style = MaterialTheme.typography.bodySmall,
                     color = StatusError
                 )
@@ -107,21 +127,26 @@ fun ShareDownloadSheet(
 
             FormatChipRow(selectedPreset = selectedPreset, onSelect = onSelectPreset)
 
-            Button(
-                onClick = onDownload,
+            ExpressiveButton(
+                onClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    onDownload()
+                },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("share_sheet_download_button"),
-                shape = RoundedCornerShape(12.dp)
+                    .height(52.dp)
+                    .testTag("share_sheet_download_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Download,
+                    imageVector = Icons.Rounded.Download,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("${stringResource(R.string.action_download)} · $ctaFormatLabel")
+                Text(
+                    text = "${stringResource(R.string.action_download)} · $ctaFormatLabel",
+                    style = MaterialTheme.typography.labelLarge
+                )
             }
 
             Row(

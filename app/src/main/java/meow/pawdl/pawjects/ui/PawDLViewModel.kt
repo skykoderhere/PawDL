@@ -449,6 +449,10 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     // --- Settings mutators ---
 
+    fun setExpertMode(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setExpertMode(enabled) }
+    }
+
     fun setThemeMode(mode: ThemeMode) {
         viewModelScope.launch { container.settingsRepository.setThemeMode(mode) }
     }

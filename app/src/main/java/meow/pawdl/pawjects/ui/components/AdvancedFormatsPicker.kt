@@ -5,7 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,17 +12,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AudioFile
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.ExpandLess
-import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.Tune
-import androidx.compose.material.icons.outlined.VideoFile
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -37,14 +36,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import meow.pawdl.pawjects.engine.FormatKind
 import meow.pawdl.pawjects.engine.ParsedMediaFormat
+import meow.pawdl.pawjects.ui.theme.PawDLMotion
 
 /**
- * Expandable Advanced formats picker populated from yt-dlp VideoInfo.formats.
- * Displays real container ext, resolution/fps or bitrate, codec summary, and approx file size.
+ * Expandable Advanced formats picker (shown in Expert mode) populated from yt-dlp VideoInfo.formats.
+ * Uses pure tonal M3 Expressive hierarchy with spring expand/collapse motion.
  */
 @Composable
 fun AdvancedFormatsPicker(
@@ -58,29 +59,30 @@ fun AdvancedFormatsPicker(
 
     TonalPanel(
         modifier = modifier.fillMaxWidth(),
-        borderColor = if (selectedFormat != null) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+        containerColor = if (selectedFormat != null) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
         } else {
-            MaterialTheme.colorScheme.outlineVariant
+            MaterialTheme.colorScheme.surfaceContainer
         }
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 52.dp)
                     .clickable { expanded = !expanded }
-                    .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
                     .testTag("advanced_formats_toggle"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Tune,
+                        imageVector = Icons.Rounded.Tune,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(18.dp)
@@ -106,7 +108,7 @@ fun AdvancedFormatsPicker(
                     }
                 }
                 Icon(
-                    imageVector = if (expanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                     contentDescription = if (expanded) "Collapse formats" else "Expand formats",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -114,12 +116,13 @@ fun AdvancedFormatsPicker(
 
             AnimatedVisibility(
                 visible = expanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                    formats.take(24).forEachIndexed { index, fmt ->
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    val displayed = formats.take(24)
+                    displayed.forEachIndexed { index, fmt ->
                         val isSelected = selectedFormat?.formatId == fmt.formatId
                         FormatOptionRow(
                             format = fmt,
@@ -128,10 +131,10 @@ fun AdvancedFormatsPicker(
                                 onSelectFormat(if (isSelected) null else fmt)
                             }
                         )
-                        if (index < formats.take(24).lastIndex) {
+                        if (index < displayed.lastIndex) {
                             HorizontalDivider(
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                                modifier = Modifier.padding(horizontal = 12.dp)
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
                     }
@@ -140,7 +143,7 @@ fun AdvancedFormatsPicker(
                             text = "Showing top 24 of ${formats.size} parsed formats",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                         )
                     }
                 }
@@ -164,17 +167,18 @@ private fun FormatOptionRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 52.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
             .testTag("advanced_format_${format.formatId}"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Icon(
             imageVector = if (format.kind == FormatKind.AUDIO_ONLY) {
-                Icons.Outlined.AudioFile
+                Icons.Rounded.AudioFile
             } else {
-                Icons.Outlined.VideoFile
+                Icons.Rounded.VideoFile
             },
             contentDescription = null,
             tint = if (selected) {
@@ -192,7 +196,7 @@ private fun FormatOptionRow(
             ) {
                 Text(
                     text = format.displayTitle,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
                     color = if (selected) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -200,15 +204,14 @@ private fun FormatOptionRow(
                     }
                 )
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    shape = RoundedCornerShape(6.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest
                 ) {
                     Text(
                         text = kindBadge,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
             }
@@ -224,13 +227,16 @@ private fun FormatOptionRow(
         Column(horizontalAlignment = Alignment.End) {
             Text(
                 text = format.formattedSize ?: "—",
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum"
+                ),
                 color = MaterialTheme.colorScheme.onSurface
             )
             if (selected) {
                 Spacer(Modifier.height(2.dp))
                 Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
+                    imageVector = Icons.Rounded.CheckCircle,
                     contentDescription = "Selected format",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp)

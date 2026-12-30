@@ -1,17 +1,16 @@
 package meow.pawdl.pawjects.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -24,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -40,18 +40,14 @@ import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -60,10 +56,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,10 +79,14 @@ import meow.pawdl.pawjects.ui.InfoFetchState
 import meow.pawdl.pawjects.ui.components.AdvancedFormatsPicker
 import meow.pawdl.pawjects.ui.components.BotHandoffChip
 import meow.pawdl.pawjects.ui.components.BrandMarkHeader
+import meow.pawdl.pawjects.ui.components.ExpressiveButton
+import meow.pawdl.pawjects.ui.components.ExpressiveTonalButton
 import meow.pawdl.pawjects.ui.components.FormatChipRow
 import meow.pawdl.pawjects.ui.components.PlatformTag
+import meow.pawdl.pawjects.ui.components.SectionHeader
 import meow.pawdl.pawjects.ui.components.StatusPill
 import meow.pawdl.pawjects.ui.components.TonalPanel
+import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.ui.theme.StatusSuccess
 import meow.pawdl.pawjects.ui.theme.StatusWarning
@@ -92,6 +96,7 @@ import meow.pawdl.pawjects.util.UrlUtils
 fun HomeScreen(
     state: HomeUiState,
     engineInitState: EngineInitState,
+    expertMode: Boolean,
     onUrlChange: (String) -> Unit,
     onPaste: () -> Unit,
     onClearUrl: () -> Unit,
@@ -108,9 +113,14 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val focusManager = LocalFocusManager.current
+    val haptics = LocalHapticFeedback.current
     val detectedPlatform = UrlUtils.extractFirstUrl(state.urlInput)?.let { UrlUtils.detectPlatform(it) }
     val activeUrlForBot = UrlUtils.extractFirstUrl(state.urlInput) ?: state.detectedClipboardUrl
-    val ctaFormatLabel = state.selectedCustomFormat?.displayTitle ?: state.selectedPreset.label
+    val ctaFormatLabel = if (expertMode) {
+        state.selectedCustomFormat?.displayTitle ?: state.selectedPreset.label
+    } else {
+        state.selectedPreset.label
+    }
     var showErrorDetails by remember { mutableStateOf(false) }
 
     Box(
@@ -123,33 +133,58 @@ fun HomeScreen(
                 .widthIn(max = 600.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // Header adapts cleanly to Expert mode
             BrandMarkHeader(
-                subtitle = "by Pawjects",
+                title = "PawDL",
+                subtitle = if (expertMode) "by Pawjects" else null,
                 trailing = {
-                    when (engineInitState) {
-                        is EngineInitState.Initializing -> StatusPill("Engine init", StatusWarning)
-                        is EngineInitState.Ready -> StatusPill(
-                            text = engineInitState.version?.let { "yt-dlp $it" } ?: "Engine ready",
-                            color = StatusSuccess
-                        )
-                        is EngineInitState.Failed -> StatusPill("Engine offline", StatusError)
+                    if (expertMode) {
+                        when (engineInitState) {
+                            is EngineInitState.Initializing -> StatusPill("Engine init", StatusWarning)
+                            is EngineInitState.Ready -> StatusPill(
+                                text = engineInitState.version?.let { "yt-dlp $it" } ?: "Engine ready",
+                                color = StatusSuccess
+                            )
+                            is EngineInitState.Failed -> StatusPill("Engine offline", StatusError)
+                        }
+                    } else if (engineInitState is EngineInitState.Failed) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(StatusError)
+                            )
+                            Text(
+                                text = "Offline",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = StatusError
+                            )
+                        }
                     }
                 }
             )
 
-            AnimatedVisibility(visible = engineInitState is EngineInitState.Failed) {
+            // Offline / diagnostic card
+            AnimatedVisibility(
+                visible = engineInitState is EngineInitState.Failed,
+                enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
+            ) {
                 val failed = engineInitState as? EngineInitState.Failed ?: return@AnimatedVisibility
                 TonalPanel(
-                    borderColor = StatusError.copy(alpha = 0.45f),
                     containerColor = MaterialTheme.colorScheme.errorContainer
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -158,13 +193,17 @@ fun HomeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = failed.summary,
+                                    text = if (expertMode) {
+                                        failed.summary
+                                    } else {
+                                        "Downloader couldn't start. Tap retry or use @PawDownloaderRobot."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StatusError,
-                                    maxLines = 3,
+                                    maxLines = if (expertMode) 4 else 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (failed.abiList.isNotBlank()) {
+                                if (expertMode && failed.abiList.isNotBlank()) {
                                     Text(
                                         text = "Device ABIs: ${failed.abiList}",
                                         style = MaterialTheme.typography.labelSmall,
@@ -173,29 +212,33 @@ fun HomeScreen(
                                 }
                             }
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                IconButton(
-                                    onClick = { onCopyEngineLog(failed.summary, failed.stackTrace, failed.abiList) },
-                                    modifier = Modifier.testTag("copy_engine_log_home")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.ContentCopy,
-                                        contentDescription = "Copy engine error log",
-                                        tint = StatusError,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                if (failed.stackTrace.isNotBlank()) {
-                                    IconButton(onClick = { showErrorDetails = !showErrorDetails }) {
+                                if (expertMode) {
+                                    IconButton(
+                                        onClick = {
+                                            onCopyEngineLog(failed.summary, failed.stackTrace, failed.abiList)
+                                        },
+                                        modifier = Modifier.testTag("copy_engine_log_home")
+                                    ) {
                                         Icon(
-                                            imageVector = if (showErrorDetails) {
-                                                Icons.Rounded.ExpandLess
-                                            } else {
-                                                Icons.Rounded.ExpandMore
-                                            },
-                                            contentDescription = "Toggle error details",
+                                            imageVector = Icons.Rounded.ContentCopy,
+                                            contentDescription = "Copy engine error log",
                                             tint = StatusError,
                                             modifier = Modifier.size(18.dp)
                                         )
+                                    }
+                                    if (failed.stackTrace.isNotBlank()) {
+                                        IconButton(onClick = { showErrorDetails = !showErrorDetails }) {
+                                            Icon(
+                                                imageVector = if (showErrorDetails) {
+                                                    Icons.Rounded.ExpandLess
+                                                } else {
+                                                    Icons.Rounded.ExpandMore
+                                                },
+                                                contentDescription = "Toggle error details",
+                                                tint = StatusError,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
                                     }
                                 }
                                 IconButton(
@@ -211,14 +254,20 @@ fun HomeScreen(
                             }
                         }
 
-                        AnimatedVisibility(visible = showErrorDetails && failed.stackTrace.isNotBlank()) {
+                        AnimatedVisibility(
+                            visible = expertMode && showErrorDetails && failed.stackTrace.isNotBlank(),
+                            enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                            exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
+                        ) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 140.dp)
+                                    .heightIn(max = 150.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest.copy(alpha = 0.6f))
                                     .verticalScroll(rememberScrollState())
                                     .horizontalScroll(rememberScrollState())
-                                    .padding(top = 4.dp)
+                                    .padding(10.dp)
                             ) {
                                 Text(
                                     text = failed.stackTrace,
@@ -231,29 +280,30 @@ fun HomeScreen(
                 }
             }
 
+            // Clipboard detection hint
             AnimatedVisibility(
                 visible = state.detectedClipboardUrl != null,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
             ) {
                 val clipUrl = state.detectedClipboardUrl.orEmpty()
                 TonalPanel(
                     modifier = Modifier.fillMaxWidth(),
-                    borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                    containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Link,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
+                        Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "${stringResource(R.string.clipboard_detected_prefix)} ${UrlUtils.detectPlatform(clipUrl).label}",
@@ -288,31 +338,36 @@ fun HomeScreen(
                 }
             }
 
+            // URL Input card (pure tonal hierarchy, no 1dp border)
             TonalPanel(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    OutlinedTextField(
+                    TextField(
                         value = state.urlInput,
                         onValueChange = onUrlChange,
                         modifier = Modifier
                             .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
                             .testTag("url_input_field"),
                         singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyLarge,
                         placeholder = {
                             Text(
                                 text = stringResource(R.string.home_url_placeholder),
-                                style = MaterialTheme.typography.bodyMedium
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Rounded.Link,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
                             )
                         },
                         trailingIcon = {
@@ -350,13 +405,14 @@ fun HomeScreen(
                                 onFetchInfo()
                             }
                         ),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
+                        colors = TextFieldDefaults.colors(
                             focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                            focusedIndicatorColor = Color.Transparent,
+                            unfocusedIndicatorColor = Color.Transparent,
+                            disabledIndicatorColor = Color.Transparent
                         ),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
 
                     Row(
@@ -364,13 +420,12 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
+                        ExpressiveTonalButton(
                             onClick = onPaste,
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("paste_action_button"),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentPaste,
@@ -378,10 +433,13 @@ fun HomeScreen(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_paste))
+                            Text(
+                                text = stringResource(R.string.action_paste),
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
 
-                        OutlinedButton(
+                        ExpressiveTonalButton(
                             onClick = {
                                 focusManager.clearFocus()
                                 onFetchInfo()
@@ -391,8 +449,7 @@ fun HomeScreen(
                                 .weight(1f)
                                 .height(48.dp)
                                 .testTag("fetch_info_button"),
-                            shape = RoundedCornerShape(10.dp),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                         ) {
                             if (state.infoState is InfoFetchState.Loading) {
                                 CircularProgressIndicator(
@@ -408,39 +465,48 @@ fun HomeScreen(
                                 )
                             }
                             Spacer(Modifier.width(6.dp))
-                            Text(stringResource(R.string.action_inspect))
+                            Text(
+                                text = stringResource(R.string.action_inspect),
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
 
-                        if (detectedPlatform != null) {
+                        if (expertMode && detectedPlatform != null) {
                             PlatformTag(label = detectedPlatform.label)
                         }
                     }
                 }
             }
 
+            // Metadata preview & Expert format picker
             AnimatedVisibility(
                 visible = state.infoState is InfoFetchState.Loaded || state.infoState is InfoFetchState.Error,
-                enter = fadeIn(spring(stiffness = Spring.StiffnessMediumLow)) + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
+                enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
             ) {
                 when (val infoState = state.infoState) {
                     is InfoFetchState.Loaded -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        MediaPreviewCard(info = infoState.info)
-                        AdvancedFormatsPicker(
-                            formats = infoState.info.formats,
-                            selectedFormat = state.selectedCustomFormat,
-                            onSelectFormat = onSelectCustomFormat
-                        )
+                        MediaPreviewCard(info = infoState.info, expertMode = expertMode)
+                        AnimatedVisibility(
+                            visible = expertMode,
+                            enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                            exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
+                        ) {
+                            AdvancedFormatsPicker(
+                                formats = infoState.info.formats,
+                                selectedFormat = state.selectedCustomFormat,
+                                onSelectFormat = onSelectCustomFormat
+                            )
+                        }
                     }
                     is InfoFetchState.Error -> TonalPanel(
-                        borderColor = StatusError.copy(alpha = 0.4f),
                         containerColor = MaterialTheme.colorScheme.errorContainer
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(verticalAlignment = Alignment.Top) {
                                 Icon(
@@ -449,75 +515,69 @@ fun HomeScreen(
                                     tint = StatusError,
                                     modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(10.dp))
                                 Text(
-                                    text = infoState.message,
+                                    text = if (expertMode) {
+                                        infoState.message
+                                    } else {
+                                        "Couldn't load media details. Try downloading directly or send to @PawDownloaderRobot."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = StatusError,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                BotHandoffChip(
-                                    onClick = { onSendToBot(infoState.url) },
-                                    label = stringResource(R.string.action_send_bot)
-                                )
-                            }
+                            BotHandoffChip(
+                                onClick = { onSendToBot(infoState.url) },
+                                label = stringResource(R.string.action_send_bot)
+                            )
                         }
                     }
                     else -> Unit
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (state.selectedCustomFormat != null) {
-                            "QUICK PRESETS (CUSTOM FORMAT ACTIVE)"
-                        } else {
-                            "FORMAT"
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (state.selectedCustomFormat != null) {
-                        TextButton(onClick = { onSelectCustomFormat(null) }) {
-                            Text("Reset", style = MaterialTheme.typography.labelSmall)
+            // Format section
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SectionHeader(
+                    title = if (expertMode && state.selectedCustomFormat != null) {
+                        "FORMAT (CUSTOM ACTIVE)"
+                    } else {
+                        "FORMAT"
+                    },
+                    trailing = if (expertMode && state.selectedCustomFormat != null) {
+                        {
+                            TextButton(onClick = { onSelectCustomFormat(null) }) {
+                                Text("Reset", style = MaterialTheme.typography.labelSmall)
+                            }
                         }
+                    } else {
+                        null
                     }
-                }
+                )
                 FormatChipRow(
                     selectedPreset = state.selectedPreset,
                     onSelect = onSelectPreset
                 )
             }
 
-            Button(
+            // Primary Download CTA
+            ExpressiveButton(
                 onClick = {
                     focusManager.clearFocus()
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     onDownload()
                 },
                 enabled = state.urlInput.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("download_primary_button"),
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                    .height(54.dp)
+                    .testTag("download_primary_button")
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Download,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -526,6 +586,7 @@ fun HomeScreen(
                 )
             }
 
+            // Telegram Bot handoff row
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -542,47 +603,36 @@ fun HomeScreen(
                     label = stringResource(R.string.action_send_bot)
                 )
                 if (activeUrlForBot != null) {
-                    Surface(
+                    ExpressiveTonalButton(
                         onClick = { onShareToTelegram(activeUrlForBot) },
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier.testTag("share_to_telegram_button")
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("share_to_telegram_button"),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .height(48.dp)
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = stringResource(R.string.action_share_telegram),
-                                modifier = Modifier.size(16.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "Share",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Share,
+                            contentDescription = stringResource(R.string.action_share_telegram),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Share", style = MaterialTheme.typography.labelMedium)
                     }
                 }
             }
 
+            // Subtle supported sites line
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 listOf("YouTube", "Instagram", "X", "Reddit", "TikTok").forEach { site ->
                     Text(
                         text = site,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                     )
                 }
             }
@@ -593,6 +643,7 @@ fun HomeScreen(
 @Composable
 fun MediaPreviewCard(
     info: MediaPreviewInfo,
+    expertMode: Boolean,
     modifier: Modifier = Modifier
 ) {
     TonalPanel(modifier = modifier.fillMaxWidth()) {
@@ -605,13 +656,13 @@ fun MediaPreviewCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 )
             }
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(12.dp),
+                    .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
@@ -619,18 +670,26 @@ fun MediaPreviewCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PlatformTag(label = info.platformLabel)
+                    if (expertMode) {
+                        PlatformTag(label = info.platformLabel)
+                    }
                     UrlUtils.formatDuration(info.durationSeconds)?.let { dur ->
                         Text(
                             text = dur,
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    if (info.formatCount > 0) {
+                    if (expertMode && info.formatCount > 0) {
                         Text(
                             text = "${info.formatCount} formats",
-                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontWeight = FontWeight.Bold,
+                                fontFeatureSettings = "tnum"
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
