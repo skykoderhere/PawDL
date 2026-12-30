@@ -1,0 +1,565 @@
+package meow.pawdl.pawjects.ui.screens
+
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Cookie
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.UploadFile
+import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import meow.pawdl.pawjects.BuildConfig
+import meow.pawdl.pawjects.EngineInitState
+import meow.pawdl.pawjects.R
+import meow.pawdl.pawjects.data.preferences.CookieDomain
+import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
+import meow.pawdl.pawjects.data.preferences.JsRuntimeType
+import meow.pawdl.pawjects.data.preferences.PawDLSettings
+import meow.pawdl.pawjects.data.preferences.ThemeMode
+import meow.pawdl.pawjects.engine.CookieFileStatus
+import meow.pawdl.pawjects.ui.EngineUpdateUiState
+import meow.pawdl.pawjects.ui.components.BrandMarkHeader
+import meow.pawdl.pawjects.ui.components.SectionHeader
+import meow.pawdl.pawjects.ui.components.StatusPill
+import meow.pawdl.pawjects.ui.components.TonalPanel
+import meow.pawdl.pawjects.ui.theme.StatusError
+import meow.pawdl.pawjects.ui.theme.StatusSuccess
+import meow.pawdl.pawjects.ui.theme.StatusWarning
+
+@Composable
+fun SettingsScreen(
+    settings: PawDLSettings,
+    engineInitState: EngineInitState,
+    updateState: EngineUpdateUiState,
+    cookieStatuses: Map<CookieDomain, CookieFileStatus>,
+    onThemeModeChange: (ThemeMode) -> Unit,
+    onAmoledChange: (Boolean) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    onUpdateChannelChange: (EngineUpdateChannel) -> Unit,
+    onUpdateEngine: () -> Unit,
+    onRetryEngineInit: () -> Unit,
+    onJsRuntimeEnabledChange: (Boolean) -> Unit,
+    onJsRuntimeTypeChange: (JsRuntimeType) -> Unit,
+    onJsRuntimePathChange: (String) -> Unit,
+    onStripTrackingChange: (Boolean) -> Unit,
+    onDefaultBotFallbackChange: (Boolean) -> Unit,
+    onCookiesEnabledChange: (Boolean) -> Unit,
+    onCookieDomainToggle: (CookieDomain, Boolean) -> Unit,
+    onImportCookieFile: (CookieDomain, android.net.Uri) -> Unit,
+    onClearCookieFile: (CookieDomain) -> Unit,
+    onOpenLink: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var pendingCookieDomain by remember { mutableStateOf<CookieDomain?>(null) }
+    val cookiePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val domain = pendingCookieDomain
+        pendingCookieDomain = null
+        if (uri != null && domain != null) {
+            onImportCookieFile(domain, uri)
+        }
+    }
+
+    var jsPathDraft by remember(settings.jsRuntimePath) { mutableStateOf(settings.jsRuntimePath) }
+
+    Box(
+        modifier = modifier.fillMaxSize(),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 600.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            BrandMarkHeader(subtitle = "v${BuildConfig.VERSION_NAME}")
+
+            // --- ENGINE ---
+            SectionHeader(title = stringResource(R.string.settings_engine_section))
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("YoutubeDl-Boom 1.0.24", style = MaterialTheme.typography.titleSmall)
+                            val versionText = when (engineInitState) {
+                                is EngineInitState.Ready ->
+                                    "yt-dlp ${settings.lastEngineVersion.ifBlank { engineInitState.version ?: "bundled" }} · FFmpeg bundled"
+                                is EngineInitState.Initializing -> "Initializing runtime…"
+                                is EngineInitState.Failed -> engineInitState.message
+                            }
+                            Text(
+                                text = versionText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (engineInitState is EngineInitState.Failed) {
+                                    StatusError
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        when (engineInitState) {
+                            is EngineInitState.Ready -> StatusPill("Ready", StatusSuccess)
+                            is EngineInitState.Initializing -> StatusPill("Init", StatusWarning)
+                            is EngineInitState.Failed -> IconButton(onClick = onRetryEngineInit) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = "Retry init",
+                                    tint = StatusError
+                                )
+                            }
+                        }
+                    }
+
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        EngineUpdateChannel.entries.forEachIndexed { index, channel ->
+                            SegmentedButton(
+                                selected = settings.updateChannel == channel,
+                                onClick = { onUpdateChannelChange(channel) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = EngineUpdateChannel.entries.size
+                                ),
+                                modifier = Modifier.testTag("channel_${channel.name.lowercase()}")
+                            ) {
+                                Text(channel.label)
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = updateState.lastMessage ?: "Channel: ${settings.updateChannel.label}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (updateState.isError) StatusError else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = onUpdateEngine,
+                            enabled = !updateState.isUpdating && engineInitState is EngineInitState.Ready,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("update_engine_button"),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            )
+                        ) {
+                            if (updateState.isUpdating) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(stringResource(R.string.action_update_engine))
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- APPEARANCE ---
+            SectionHeader(title = stringResource(R.string.settings_appearance_section))
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        ThemeMode.entries.forEachIndexed { index, mode ->
+                            SegmentedButton(
+                                selected = settings.themeMode == mode,
+                                onClick = { onThemeModeChange(mode) },
+                                shape = SegmentedButtonDefaults.itemShape(
+                                    index = index,
+                                    count = ThemeMode.entries.size
+                                ),
+                                modifier = Modifier.testTag("theme_${mode.name.lowercase()}")
+                            ) {
+                                Text(mode.label)
+                            }
+                        }
+                    }
+
+                    SwitchRow(
+                        title = "AMOLED true-black",
+                        subtitle = "Pure #000000 background in dark mode",
+                        checked = settings.amoledBlack,
+                        onCheckedChange = onAmoledChange,
+                        testTag = "toggle_amoled"
+                    )
+
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        SwitchRow(
+                            title = "Material You dynamic color",
+                            subtitle = "Use wallpaper Monet palette (ice-cyan when off)",
+                            checked = settings.dynamicColor,
+                            onCheckedChange = onDynamicColorChange,
+                            testTag = "toggle_dynamic_color"
+                        )
+                    }
+                }
+            }
+
+            // --- LINKS & FALLBACK ---
+            SectionHeader(title = stringResource(R.string.settings_privacy_section))
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SwitchRow(
+                        title = "Strip tracking parameters",
+                        subtitle = "Remove igsh, si, utm_*, fbclid from links",
+                        checked = settings.stripTrackingParams,
+                        onCheckedChange = onStripTrackingChange,
+                        testTag = "toggle_strip_tracking"
+                    )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    SwitchRow(
+                        title = "Default @PawDownloaderRobot fallback",
+                        subtitle = "Redirect to Telegram bot if local engine is offline",
+                        checked = settings.defaultBotFallback,
+                        onCheckedChange = onDefaultBotFallbackChange,
+                        testTag = "toggle_bot_fallback"
+                    )
+                }
+            }
+
+            // --- EXTERNAL JS RUNTIME ---
+            SectionHeader(title = stringResource(R.string.settings_js_runtime_section))
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    SwitchRow(
+                        title = "Enable --js-runtimes hook",
+                        subtitle = "Optional binary path for YouTube yt-dlp-ejs support",
+                        checked = settings.jsRuntimeEnabled,
+                        onCheckedChange = onJsRuntimeEnabledChange,
+                        testTag = "toggle_js_runtime"
+                    )
+
+                    AnimatedVisibility(visible = settings.jsRuntimeEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                JsRuntimeType.entries.forEach { runtime ->
+                                    FilterChip(
+                                        selected = settings.jsRuntimeType == runtime,
+                                        onClick = { onJsRuntimeTypeChange(runtime) },
+                                        label = { Text(runtime.label) }
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = jsPathDraft,
+                                onValueChange = {
+                                    jsPathDraft = it
+                                    onJsRuntimePathChange(it)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("js_runtime_path_input"),
+                                singleLine = true,
+                                label = { Text("Runtime binary path") },
+                                placeholder = { Text("/data/data/.../deno") },
+                                shape = RoundedCornerShape(10.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // --- PER-DOMAIN COOKIES ---
+            SectionHeader(title = stringResource(R.string.settings_cookies_section))
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TonalPanel(
+                        borderColor = StatusWarning.copy(alpha = 0.4f),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = StatusWarning,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.settings_cookies_warning),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = StatusWarning
+                            )
+                        }
+                    }
+
+                    SwitchRow(
+                        title = "Enable session cookies",
+                        subtitle = "Off by default · stored privately in app files",
+                        checked = settings.cookiesEnabled,
+                        onCheckedChange = onCookiesEnabledChange,
+                        testTag = "toggle_cookies_enabled"
+                    )
+
+                    AnimatedVisibility(visible = settings.cookiesEnabled) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CookieDomain.entries.forEach { domain ->
+                                val status = cookieStatuses[domain]
+                                val hasFile = status?.exists == true
+                                val domainEnabled = domain.domainKey in settings.enabledCookieDomains
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Cookie,
+                                            contentDescription = null,
+                                            tint = if (hasFile && domainEnabled) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Column {
+                                            Text(domain.label, style = MaterialTheme.typography.bodyMedium)
+                                            Text(
+                                                text = if (hasFile) {
+                                                    "${status?.sizeBytes ?: 0} B imported"
+                                                } else {
+                                                    "No cookies.txt"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    IconButton(
+                                        onClick = {
+                                            pendingCookieDomain = domain
+                                            cookiePickerLauncher.launch(arrayOf("text/plain", "text/*", "*/*"))
+                                        },
+                                        modifier = Modifier.testTag("import_cookie_${domain.domainKey}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.UploadFile,
+                                            contentDescription = "Import ${domain.label} cookies"
+                                        )
+                                    }
+                                    if (hasFile) {
+                                        IconButton(
+                                            onClick = { onClearCookieFile(domain) },
+                                            modifier = Modifier.testTag("clear_cookie_${domain.domainKey}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DeleteOutline,
+                                                contentDescription = "Clear ${domain.label} cookies",
+                                                tint = StatusError
+                                            )
+                                        }
+                                        Switch(
+                                            checked = domainEnabled,
+                                            onCheckedChange = { onCookieDomainToggle(domain, it) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // --- ABOUT ---
+            SectionHeader(title = stringResource(R.string.settings_about_section))
+            TonalPanel(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.about_org_line),
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    AboutLinkRow("Website", "pawjects.github.io") {
+                        onOpenLink("https://pawjects.github.io")
+                    }
+                    AboutLinkRow("GitHub", "github.com/pawjects") {
+                        onOpenLink("https://github.com/pawjects")
+                    }
+                    AboutLinkRow("Telegram", "@pawjects") {
+                        onOpenLink("https://t.me/pawjects")
+                    }
+                    AboutLinkRow("Bot", "@PawDownloaderRobot") {
+                        onOpenLink("https://t.me/PawDownloaderRobot")
+                    }
+                    AboutLinkRow("Developer", "skykoderhere") {
+                        onOpenLink("https://skye.is-a.dev")
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Text(
+                        text = stringResource(R.string.about_license_notice),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun AboutLinkRow(
+    label: String,
+    value: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        TextButton(onClick = onClick) {
+            Text(value, style = MaterialTheme.typography.labelLarge)
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                contentDescription = null,
+                modifier = Modifier.size(14.dp)
+            )
+        }
+    }
+}

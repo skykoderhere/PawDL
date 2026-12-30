@@ -1,0 +1,490 @@
+package meow.pawdl.pawjects.ui
+
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import meow.pawdl.pawjects.EngineInitState
+import meow.pawdl.pawjects.PawDLApplication
+import meow.pawdl.pawjects.R
+import meow.pawdl.pawjects.data.local.DownloadStatus
+import meow.pawdl.pawjects.data.local.DownloadTaskEntity
+import meow.pawdl.pawjects.data.preferences.CookieDomain
+import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
+import meow.pawdl.pawjects.data.preferences.JsRuntimeType
+import meow.pawdl.pawjects.data.preferences.PawDLSettings
+import meow.pawdl.pawjects.data.preferences.ThemeMode
+import meow.pawdl.pawjects.engine.CookieFileStatus
+import meow.pawdl.pawjects.engine.EngineUpdateOutcome
+import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.engine.MediaPreviewInfo
+import meow.pawdl.pawjects.service.DownloadService
+import meow.pawdl.pawjects.util.ClipboardHelper
+import meow.pawdl.pawjects.util.TelegramHandoff
+import meow.pawdl.pawjects.util.UrlUtils
+import java.util.UUID
+
+sealed interface InfoFetchState {
+    data object Idle : InfoFetchState
+    data object Loading : InfoFetchState
+    data class Loaded(val info: MediaPreviewInfo) : InfoFetchState
+    data class Error(val message: String, val url: String) : InfoFetchState
+}
+
+data class HomeUiState(
+    val urlInput: String = "",
+    val selectedPreset: FormatPreset = FormatPreset.BEST_VIDEO,
+    val detectedClipboardUrl: String? = null,
+    val infoState: InfoFetchState = InfoFetchState.Idle,
+    val sharedUrlForSheet: String? = null,
+    val shareSheetPreset: FormatPreset = FormatPreset.BEST_VIDEO,
+    val shareSheetInfoState: InfoFetchState = InfoFetchState.Idle
+)
+
+data class EngineUpdateUiState(
+    val isUpdating: Boolean = false,
+    val lastMessage: String? = null,
+    val isError: Boolean = false
+)
+
+class PawDLViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as PawDLApplication
+    private val container = app.container
+
+    val engineInitState: StateFlow<EngineInitState> = app.engineInitState
+
+    val settings: StateFlow<PawDLSettings> = container.settingsRepository.settings.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = PawDLSettings()
+    )
+
+    val tasks: StateFlow<List<DownloadTaskEntity>> = container.downloadRepository.allTasks.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5000),
+        initialValue = emptyList()
+    )
+
+    private val _homeState = MutableStateFlow(HomeUiState())
+    val homeState: StateFlow<HomeUiState> = _homeState.asStateFlow()
+
+    private val _updateState = MutableStateFlow(EngineUpdateUiState())
+    val updateState: StateFlow<EngineUpdateUiState> = _updateState.asStateFlow()
+
+    private val _cookieStatuses = MutableStateFlow(container.cookieStore.getAllStatuses())
+    val cookieStatuses: StateFlow<Map<CookieDomain, CookieFileStatus>> = _cookieStatuses.asStateFlow()
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private var lastDismissedClipboardUrl: String? = null
+
+    fun consumeSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun showMessage(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    fun refreshClipboardHint() {
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            val candidate = ClipboardHelper.readFirstUrl(app, currentSettings.stripTrackingParams)
+            val currentInput = _homeState.value.urlInput.trim()
+            val shouldShow = candidate != null &&
+                candidate != lastDismissedClipboardUrl &&
+                candidate != currentInput
+            _homeState.value = _homeState.value.copy(
+                detectedClipboardUrl = if (shouldShow) candidate else null
+            )
+        }
+    }
+
+    fun dismissClipboardHint() {
+        lastDismissedClipboardUrl = _homeState.value.detectedClipboardUrl
+        _homeState.value = _homeState.value.copy(detectedClipboardUrl = null)
+    }
+
+    fun useClipboardUrl() {
+        val url = _homeState.value.detectedClipboardUrl ?: return
+        _homeState.value = _homeState.value.copy(
+            urlInput = url,
+            detectedClipboardUrl = null,
+            infoState = InfoFetchState.Idle
+        )
+        fetchInfo(url)
+    }
+
+    fun onUrlInputChange(value: String) {
+        _homeState.value = _homeState.value.copy(
+            urlInput = value,
+            infoState = if (value.isBlank()) InfoFetchState.Idle else _homeState.value.infoState
+        )
+    }
+
+    fun pasteIntoInput() {
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            val pasted = ClipboardHelper.readFirstUrl(app, currentSettings.stripTrackingParams)
+            if (pasted != null) {
+                _homeState.value = _homeState.value.copy(
+                    urlInput = pasted,
+                    detectedClipboardUrl = null,
+                    infoState = InfoFetchState.Idle
+                )
+                fetchInfo(pasted)
+            } else {
+                showMessage("Clipboard has no valid URL")
+            }
+        }
+    }
+
+    fun clearUrlInput() {
+        _homeState.value = _homeState.value.copy(
+            urlInput = "",
+            infoState = InfoFetchState.Idle
+        )
+    }
+
+    fun selectPreset(preset: FormatPreset) {
+        _homeState.value = _homeState.value.copy(selectedPreset = preset)
+    }
+
+    fun selectShareSheetPreset(preset: FormatPreset) {
+        _homeState.value = _homeState.value.copy(shareSheetPreset = preset)
+    }
+
+    fun handleIncomingSharedText(rawText: String?) {
+        if (rawText.isNullOrBlank()) return
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            val extracted = UrlUtils.prepareUrl(rawText, currentSettings.stripTrackingParams)
+                ?: return@launch
+            _homeState.value = _homeState.value.copy(
+                sharedUrlForSheet = extracted,
+                shareSheetInfoState = InfoFetchState.Idle,
+                shareSheetPreset = FormatPreset.BEST_VIDEO
+            )
+            fetchShareSheetInfo(extracted)
+        }
+    }
+
+    fun dismissShareSheet() {
+        _homeState.value = _homeState.value.copy(
+            sharedUrlForSheet = null,
+            shareSheetInfoState = InfoFetchState.Idle
+        )
+    }
+
+    fun fetchInfo(rawInput: String = _homeState.value.urlInput) {
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            val cleaned = UrlUtils.prepareUrl(rawInput, currentSettings.stripTrackingParams)
+            if (cleaned == null) {
+                showMessage("Enter a valid http(s) URL")
+                return@launch
+            }
+            _homeState.value = _homeState.value.copy(
+                urlInput = cleaned,
+                infoState = InfoFetchState.Loading
+            )
+            if (engineInitState.value !is EngineInitState.Ready) {
+                _homeState.value = _homeState.value.copy(
+                    infoState = InfoFetchState.Error(
+                        message = "Engine is not ready on this device. You can send the link to @PawDownloaderRobot.",
+                        url = cleaned
+                    )
+                )
+                return@launch
+            }
+
+            val result = container.engine.fetchInfo(cleaned, currentSettings)
+            _homeState.value = _homeState.value.copy(
+                infoState = result.fold(
+                    onSuccess = { InfoFetchState.Loaded(it) },
+                    onFailure = {
+                        InfoFetchState.Error(
+                            message = it.message?.takeIf { m -> m.isNotBlank() } ?: "Could not fetch media info",
+                            url = cleaned
+                        )
+                    }
+                )
+            )
+        }
+    }
+
+    private fun fetchShareSheetInfo(cleanedUrl: String) {
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            if (engineInitState.value !is EngineInitState.Ready) {
+                _homeState.value = _homeState.value.copy(
+                    shareSheetInfoState = InfoFetchState.Error(
+                        message = "Engine unavailable on this device. Use @PawDownloaderRobot below.",
+                        url = cleanedUrl
+                    )
+                )
+                return@launch
+            }
+            _homeState.value = _homeState.value.copy(shareSheetInfoState = InfoFetchState.Loading)
+            val result = container.engine.fetchInfo(cleanedUrl, currentSettings)
+            _homeState.value = _homeState.value.copy(
+                shareSheetInfoState = result.fold(
+                    onSuccess = { InfoFetchState.Loaded(it) },
+                    onFailure = {
+                        InfoFetchState.Error(
+                            message = it.message?.takeIf { m -> m.isNotBlank() } ?: "Preview unavailable",
+                            url = cleanedUrl
+                        )
+                    }
+                )
+            )
+        }
+    }
+
+    fun startDownloadFromHome() {
+        val state = _homeState.value
+        enqueueDownload(
+            rawUrl = state.urlInput,
+            preset = state.selectedPreset,
+            preview = (state.infoState as? InfoFetchState.Loaded)?.info
+        )
+    }
+
+    fun startDownloadFromShareSheet() {
+        val state = _homeState.value
+        val url = state.sharedUrlForSheet ?: return
+        enqueueDownload(
+            rawUrl = url,
+            preset = state.shareSheetPreset,
+            preview = (state.shareSheetInfoState as? InfoFetchState.Loaded)?.info
+        )
+        dismissShareSheet()
+    }
+
+    private fun enqueueDownload(
+        rawUrl: String,
+        preset: FormatPreset,
+        preview: MediaPreviewInfo?
+    ) {
+        viewModelScope.launch {
+            val currentSettings = container.settingsRepository.current()
+            val cleaned = UrlUtils.prepareUrl(rawUrl, currentSettings.stripTrackingParams)
+            if (cleaned == null) {
+                showMessage("Enter a valid http(s) URL")
+                return@launch
+            }
+
+            if (currentSettings.defaultBotFallback && engineInitState.value is EngineInitState.Failed) {
+                sendToBot(cleaned)
+                return@launch
+            }
+
+            val taskId = UUID.randomUUID().toString()
+            val task = DownloadTaskEntity(
+                id = taskId,
+                url = cleaned,
+                title = preview?.title ?: cleaned,
+                platform = preview?.platformLabel ?: UrlUtils.detectPlatform(cleaned).label,
+                formatLabel = preset.label,
+                formatPresetId = preset.id,
+                thumbnailUrl = preview?.thumbnailUrl,
+                status = DownloadStatus.QUEUED.name
+            )
+            container.downloadRepository.enqueue(task)
+            DownloadService.startQueue(app)
+            showMessage(app.getString(R.string.toast_queued))
+        }
+    }
+
+    fun cancelTask(taskId: String) {
+        DownloadService.cancelTask(app, taskId)
+    }
+
+    fun retryTask(task: DownloadTaskEntity) {
+        viewModelScope.launch {
+            container.downloadRepository.resetForRetry(task.id)
+            DownloadService.startQueue(app)
+            showMessage(app.getString(R.string.toast_queued))
+        }
+    }
+
+    fun deleteTask(task: DownloadTaskEntity, deleteExportedFile: Boolean) {
+        viewModelScope.launch {
+            if (deleteExportedFile) {
+                container.mediaExporter.deleteExportedUri(task.outputUri)
+            }
+            container.downloadRepository.deleteById(task.id)
+        }
+    }
+
+    fun clearHistory() {
+        viewModelScope.launch {
+            container.downloadRepository.clearHistory()
+        }
+    }
+
+    fun openTask(task: DownloadTaskEntity) {
+        val uriString = task.outputUri ?: return
+        val intent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(Uri.parse(uriString), task.outputMimeType ?: "*/*")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { app.startActivity(intent) }
+            .onFailure { showMessage("No app available to open this file") }
+    }
+
+    fun shareTask(task: DownloadTaskEntity) {
+        val uriString = task.outputUri ?: return
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = task.outputMimeType ?: "*/*"
+            putExtra(Intent.EXTRA_STREAM, Uri.parse(uriString))
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(intent, app.getString(R.string.action_share)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { app.startActivity(chooser) }
+            .onFailure { showMessage("Unable to share file") }
+    }
+
+    fun copyErrorLog(task: DownloadTaskEntity) {
+        val report = buildString {
+            appendLine("PawDL Error Report")
+            appendLine("Platform: ${task.platform}")
+            appendLine("Format: ${task.formatLabel}")
+            appendLine("URL: ${task.url}")
+            appendLine("Error: ${task.errorMessage ?: "Unknown error"}")
+        }
+        ClipboardHelper.copyText(app, "PawDL Error", report)
+        showMessage(app.getString(R.string.toast_error_copied))
+    }
+
+    fun sendToBot(url: String) {
+        TelegramHandoff.sendToBot(app, url, showToast = false)
+        Toast.makeText(app, R.string.toast_bot_link_copied, Toast.LENGTH_SHORT).show()
+        showMessage(app.getString(R.string.toast_bot_link_copied))
+    }
+
+    fun shareToTelegram(url: String) {
+        TelegramHandoff.shareToTelegram(app, url)
+    }
+
+    fun openExternalLink(url: String) {
+        TelegramHandoff.openExternalUrl(app, url)
+    }
+
+    // --- Settings mutators ---
+
+    fun setThemeMode(mode: ThemeMode) {
+        viewModelScope.launch { container.settingsRepository.setThemeMode(mode) }
+    }
+
+    fun setAmoledBlack(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setAmoledBlack(enabled) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setDynamicColor(enabled) }
+    }
+
+    fun setUpdateChannel(channel: EngineUpdateChannel) {
+        viewModelScope.launch { container.settingsRepository.setUpdateChannel(channel) }
+    }
+
+    fun triggerEngineUpdate() {
+        if (_updateState.value.isUpdating) return
+        viewModelScope.launch {
+            val channel = container.settingsRepository.current().updateChannel
+            _updateState.value = EngineUpdateUiState(isUpdating = true, lastMessage = "Checking ${channel.label}…")
+            when (val outcome = container.engine.updateEngine(channel)) {
+                is EngineUpdateOutcome.Updated -> {
+                    outcome.version?.let { container.settingsRepository.setLastEngineVersion(it) }
+                    _updateState.value = EngineUpdateUiState(
+                        isUpdating = false,
+                        lastMessage = "Updated to ${outcome.version ?: channel.label}"
+                    )
+                }
+                is EngineUpdateOutcome.AlreadyUpToDate -> {
+                    outcome.version?.let { container.settingsRepository.setLastEngineVersion(it) }
+                    _updateState.value = EngineUpdateUiState(
+                        isUpdating = false,
+                        lastMessage = "Up to date (${outcome.version ?: "bundled"})"
+                    )
+                }
+                is EngineUpdateOutcome.Failed -> {
+                    _updateState.value = EngineUpdateUiState(
+                        isUpdating = false,
+                        lastMessage = outcome.message,
+                        isError = true
+                    )
+                }
+            }
+        }
+    }
+
+    fun retryEngineInit() {
+        app.initializeMediaEngine()
+    }
+
+    fun setJsRuntimeEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setJsRuntimeEnabled(enabled) }
+    }
+
+    fun setJsRuntimeType(type: JsRuntimeType) {
+        viewModelScope.launch { container.settingsRepository.setJsRuntimeType(type) }
+    }
+
+    fun setJsRuntimePath(path: String) {
+        viewModelScope.launch { container.settingsRepository.setJsRuntimePath(path) }
+    }
+
+    fun setStripTrackingParams(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setStripTrackingParams(enabled) }
+    }
+
+    fun setDefaultBotFallback(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setDefaultBotFallback(enabled) }
+    }
+
+    fun setCookiesEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setCookiesEnabled(enabled) }
+    }
+
+    fun setCookieDomainEnabled(domain: CookieDomain, enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setCookieDomainEnabled(domain.domainKey, enabled) }
+    }
+
+    fun importCookieFile(domain: CookieDomain, uri: Uri) {
+        viewModelScope.launch {
+            val result = container.cookieStore.importFromUri(domain, uri)
+            _cookieStatuses.value = container.cookieStore.getAllStatuses()
+            result.fold(
+                onSuccess = {
+                    container.settingsRepository.setCookieDomainEnabled(domain.domainKey, true)
+                    showMessage("Imported ${domain.label} cookies")
+                },
+                onFailure = {
+                    showMessage(it.message ?: "Cookie import failed")
+                }
+            )
+        }
+    }
+
+    fun clearCookieFile(domain: CookieDomain) {
+        viewModelScope.launch {
+            container.cookieStore.clearDomain(domain)
+            container.settingsRepository.setCookieDomainEnabled(domain.domainKey, false)
+            _cookieStatuses.value = container.cookieStore.getAllStatuses()
+            showMessage("Cleared ${domain.label} cookies")
+        }
+    }
+}

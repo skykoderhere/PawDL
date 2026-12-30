@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- App-owned staging area used during yt-dlp/ffmpeg processing -->
+    <external-files-path
+        name="pawdl_staging"
+        path="pawdl_tmp/" />
+    <!-- Public Downloads/PawDL fallback for API 24-28 FileProvider sharing -->
+    <external-path
+        name="public_downloads_pawdl"
+        path="Download/PawDL/" />
+    <!-- Internal cache for temporary share/preview files -->
+    <cache-path
+        name="pawdl_cache"
+        path="/" />
+</paths>

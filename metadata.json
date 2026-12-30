@@ -1,0 +1,6 @@
+{
+  "name": "PawDL",
+  "description": "Lightweight open-source multi-platform media downloader by Pawjects.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
