@@ -6,6 +6,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -45,6 +46,17 @@ class SettingsRepository(private val context: Context) {
         val CUSTOM_COMMAND_FLAGS = stringPreferencesKey("custom_command_flags")
         val AUTO_PLAY_PASTED_LINKS = booleanPreferencesKey("auto_play_pasted_links")
         val START_PREVIEW_MUTED = booleanPreferencesKey("start_preview_muted")
+        val SORT_FILES_INTO_SUBFOLDERS = booleanPreferencesKey("sort_files_into_subfolders")
+        val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
+        val MAX_PARALLEL_DOWNLOADS = intPreferencesKey("max_parallel_downloads")
+        val SPEED_LIMIT_KBPS = intPreferencesKey("speed_limit_kbps")
+        val AD_BLOCK_ENABLED = booleanPreferencesKey("ad_block_enabled")
+        val MEDIA_DETECTOR_ENABLED = booleanPreferencesKey("media_detector_enabled")
+        val BLOCK_POPUPS = booleanPreferencesKey("block_popups")
+        val BROWSER_SEARCH_ENGINE = stringPreferencesKey("browser_search_engine")
+        val AD_BLOCK_ALLOWLIST = stringSetPreferencesKey("ad_block_allowlist")
+        val DESKTOP_SITE_DEFAULT = booleanPreferencesKey("desktop_site_default")
+        val CUSTOM_BLOCKLIST_URL = stringPreferencesKey("custom_blocklist_url")
     }
 
     val settings: Flow<PawDLSettings> = context.pawdlDataStore.data
@@ -90,7 +102,18 @@ class SettingsRepository(private val context: Context) {
                 clipboardAutoDetect = prefs[Keys.CLIPBOARD_AUTO_DETECT] ?: true,
                 customCommandFlags = prefs[Keys.CUSTOM_COMMAND_FLAGS].orEmpty(),
                 autoPlayPastedLinks = prefs[Keys.AUTO_PLAY_PASTED_LINKS] ?: true,
-                startPreviewMuted = prefs[Keys.START_PREVIEW_MUTED] ?: false
+                startPreviewMuted = prefs[Keys.START_PREVIEW_MUTED] ?: false,
+                sortFilesIntoSubfolders = prefs[Keys.SORT_FILES_INTO_SUBFOLDERS] ?: true,
+                wifiOnlyDownloads = prefs[Keys.WIFI_ONLY_DOWNLOADS] ?: false,
+                maxParallelDownloads = (prefs[Keys.MAX_PARALLEL_DOWNLOADS] ?: 2).coerceIn(1, 4),
+                speedLimitKbps = (prefs[Keys.SPEED_LIMIT_KBPS] ?: 0).coerceAtLeast(0),
+                adBlockEnabled = prefs[Keys.AD_BLOCK_ENABLED] ?: true,
+                mediaDetectorEnabled = prefs[Keys.MEDIA_DETECTOR_ENABLED] ?: true,
+                blockPopups = prefs[Keys.BLOCK_POPUPS] ?: true,
+                browserSearchEngine = BrowserSearchEngine.fromName(prefs[Keys.BROWSER_SEARCH_ENGINE]),
+                adBlockAllowlist = prefs[Keys.AD_BLOCK_ALLOWLIST] ?: emptySet(),
+                desktopSiteDefault = prefs[Keys.DESKTOP_SITE_DEFAULT] ?: false,
+                customBlocklistUrl = prefs[Keys.CUSTOM_BLOCKLIST_URL].orEmpty()
             )
         }
 
@@ -205,5 +228,59 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setStartPreviewMuted(enabled: Boolean) {
         context.pawdlDataStore.edit { it[Keys.START_PREVIEW_MUTED] = enabled }
+    }
+
+    suspend fun setSortFilesIntoSubfolders(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.SORT_FILES_INTO_SUBFOLDERS] = enabled }
+    }
+
+    suspend fun setWifiOnlyDownloads(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.WIFI_ONLY_DOWNLOADS] = enabled }
+    }
+
+    suspend fun setMaxParallelDownloads(count: Int) {
+        context.pawdlDataStore.edit { it[Keys.MAX_PARALLEL_DOWNLOADS] = count.coerceIn(1, 4) }
+    }
+
+    suspend fun setSpeedLimitKbps(kbps: Int) {
+        context.pawdlDataStore.edit { it[Keys.SPEED_LIMIT_KBPS] = kbps.coerceAtLeast(0) }
+    }
+
+    suspend fun setAdBlockEnabled(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.AD_BLOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setMediaDetectorEnabled(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.MEDIA_DETECTOR_ENABLED] = enabled }
+    }
+
+    suspend fun setBlockPopups(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.BLOCK_POPUPS] = enabled }
+    }
+
+    suspend fun setBrowserSearchEngine(engine: BrowserSearchEngine) {
+        context.pawdlDataStore.edit { it[Keys.BROWSER_SEARCH_ENGINE] = engine.name }
+    }
+
+    suspend fun setHostAllowlisted(host: String, allowlisted: Boolean) {
+        val normalized = host.trim().lowercase().removePrefix("www.")
+        if (normalized.isEmpty()) return
+        context.pawdlDataStore.edit { prefs ->
+            val next = prefs[Keys.AD_BLOCK_ALLOWLIST]?.toMutableSet() ?: mutableSetOf()
+            if (allowlisted) next.add(normalized) else next.remove(normalized)
+            prefs[Keys.AD_BLOCK_ALLOWLIST] = next
+        }
+    }
+
+    suspend fun clearAdBlockAllowlist() {
+        context.pawdlDataStore.edit { it[Keys.AD_BLOCK_ALLOWLIST] = emptySet() }
+    }
+
+    suspend fun setDesktopSiteDefault(enabled: Boolean) {
+        context.pawdlDataStore.edit { it[Keys.DESKTOP_SITE_DEFAULT] = enabled }
+    }
+
+    suspend fun setCustomBlocklistUrl(url: String) {
+        context.pawdlDataStore.edit { it[Keys.CUSTOM_BLOCKLIST_URL] = url.trim() }
     }
 }

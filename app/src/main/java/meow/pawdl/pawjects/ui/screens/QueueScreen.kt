@@ -685,13 +685,14 @@ private fun HistoryTaskCard(
         DownloadStatus.COMPLETED -> "Saved"
         DownloadStatus.FAILED -> "Failed"
         DownloadStatus.CANCELLED -> "Cancelled"
+        DownloadStatus.PAUSED -> "Paused"
         DownloadStatus.QUEUED -> "Queued"
         DownloadStatus.RUNNING -> "Downloading"
     }
     val statusColor = when (status) {
         DownloadStatus.COMPLETED -> StatusSuccess
         DownloadStatus.FAILED -> StatusError
-        DownloadStatus.CANCELLED -> StatusWarning
+        DownloadStatus.CANCELLED, DownloadStatus.PAUSED -> StatusWarning
         else -> MaterialTheme.colorScheme.primary
     }
 

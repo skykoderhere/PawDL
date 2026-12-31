@@ -17,10 +17,14 @@ import meow.pawdl.pawjects.data.local.PawDLDatabase
 import meow.pawdl.pawjects.data.preferences.SettingsRepository
 import meow.pawdl.pawjects.data.repository.DownloadRepository
 import meow.pawdl.pawjects.engine.CookieStore
+import meow.pawdl.pawjects.engine.HttpRangeDownloader
+import meow.pawdl.pawjects.engine.UrlRouter
 import meow.pawdl.pawjects.engine.YoutubeDlEngine
 import meow.pawdl.pawjects.service.DownloadNotifications
 import meow.pawdl.pawjects.storage.MediaExporter
 import meow.pawdl.pawjects.storage.ShareCacheManager
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 sealed interface EngineInitState {
     data object Initializing : EngineInitState
@@ -40,6 +44,15 @@ class AppContainer(application: Application) {
     val mediaExporter: MediaExporter = MediaExporter(application)
     val shareCacheManager: ShareCacheManager = ShareCacheManager(application)
     val engine: YoutubeDlEngine = YoutubeDlEngine(application, cookieStore)
+    val httpClient: OkHttpClient = OkHttpClient.Builder()
+        .followRedirects(true)
+        .followSslRedirects(true)
+        .connectTimeout(20, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+    val urlRouter: UrlRouter = UrlRouter(httpClient)
+    val httpRangeDownloader: HttpRangeDownloader = HttpRangeDownloader(httpClient)
 }
 
 class PawDLApplication : Application() {

@@ -186,6 +186,10 @@ dependencies {
     implementation(libs.androidx.media3.common)
     implementation(libs.androidx.media3.datasource)
 
+    // Built-in WebView browser helpers & direct HTTP Range download manager
+    implementation(libs.androidx.webkit)
+    implementation(libs.okhttp)
+
     ksp(libs.androidx.room.compiler)
 
     testImplementation(libs.androidx.compose.ui.test.junit4)

@@ -12,6 +12,10 @@ class DownloadRepository(private val dao: DownloadTaskDao) {
 
     suspend fun getPendingTasks(): List<DownloadTaskEntity> = dao.getPendingTasks()
 
+    suspend fun getQueuedTasks(): List<DownloadTaskEntity> = dao.getQueuedTasks()
+
+    suspend fun getRunningTasks(): List<DownloadTaskEntity> = dao.getRunningTasks()
+
     suspend fun enqueue(task: DownloadTaskEntity) = dao.upsert(task)
 
     suspend fun markRunning(id: String, progress: Int = -1, speed: String? = null, eta: String? = null) {
@@ -24,12 +28,79 @@ class DownloadRepository(private val dao: DownloadTaskDao) {
         )
     }
 
+    suspend fun updateHttpProgress(
+        id: String,
+        progress: Int,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        speed: String?,
+        eta: String?
+    ) {
+        dao.updateHttpProgress(
+            id = id,
+            status = DownloadStatus.RUNNING.name,
+            progress = progress,
+            bytesDownloaded = bytesDownloaded,
+            totalBytes = totalBytes,
+            speedText = speed,
+            etaText = eta
+        )
+    }
+
+    suspend fun updateHttpMetadata(
+        id: String,
+        mimeType: String?,
+        totalBytes: Long,
+        etag: String?,
+        lastModified: String?,
+        acceptsRanges: Boolean,
+        tempFilePath: String?,
+        fileName: String?
+    ) {
+        dao.updateHttpMetadata(
+            id = id,
+            mimeType = mimeType,
+            totalBytes = totalBytes,
+            etag = etag,
+            lastModified = lastModified,
+            acceptsRanges = acceptsRanges,
+            tempFilePath = tempFilePath,
+            fileName = fileName
+        )
+    }
+
+    suspend fun markPaused(
+        id: String,
+        progress: Int,
+        bytesDownloaded: Long,
+        totalBytes: Long,
+        reason: String? = null
+    ) {
+        dao.updatePausedState(
+            id = id,
+            status = DownloadStatus.PAUSED.name,
+            progress = progress,
+            bytesDownloaded = bytesDownloaded,
+            totalBytes = totalBytes,
+            reason = reason
+        )
+    }
+
+    suspend fun markQueuedForResume(id: String) {
+        dao.markQueuedForResume(id)
+    }
+
+    suspend fun pauseAllRunningDirectFiles(reason: String) {
+        dao.pauseAllRunningDirectFiles(reason)
+    }
+
     suspend fun markCompleted(
         id: String,
         title: String?,
         outputUri: String,
         mimeType: String?,
-        fileName: String?
+        fileName: String?,
+        actualSha256: String? = null
     ) {
         dao.updateFinalState(
             id = id,
@@ -39,7 +110,8 @@ class DownloadRepository(private val dao: DownloadTaskDao) {
             outputUri = outputUri,
             outputMimeType = mimeType,
             outputFileName = fileName,
-            errorMessage = null
+            errorMessage = null,
+            actualSha256 = actualSha256
         )
     }
 
@@ -52,7 +124,8 @@ class DownloadRepository(private val dao: DownloadTaskDao) {
             outputUri = null,
             outputMimeType = null,
             outputFileName = null,
-            errorMessage = errorMessage
+            errorMessage = errorMessage,
+            actualSha256 = null
         )
     }
 
@@ -65,7 +138,8 @@ class DownloadRepository(private val dao: DownloadTaskDao) {
             outputUri = null,
             outputMimeType = null,
             outputFileName = null,
-            errorMessage = null
+            errorMessage = null,
+            actualSha256 = null
         )
     }
 
@@ -78,7 +152,8 @@ class DownloadRepository(private val dao: DownloadTaskDao) {
             outputUri = null,
             outputMimeType = null,
             outputFileName = null,
-            errorMessage = null
+            errorMessage = null,
+            actualSha256 = null
         )
     }
 

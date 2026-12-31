@@ -11,6 +11,7 @@ import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import meow.pawdl.pawjects.data.local.FileCategory
 import java.io.File
 import java.io.IOException
 
@@ -21,11 +22,15 @@ data class ExportedMedia(
 )
 
 /**
- * Handles strict Scoped Storage staging and export for yt-dlp / ffmpeg outputs.
+ * Handles strict Scoped Storage staging and export for yt-dlp / ffmpeg outputs
+ * and direct HTTP downloads.
  *
- * Downloads and muxes always happen inside app-owned [getTaskTempDir].
- * Completed files are copied to Downloads/PawDL via MediaStore (API 29+)
- * or legacy public Downloads + MediaScannerConnection (API 24-28).
+ * Staging always happens inside app-owned [getTaskTempDir].
+ * Completed exports route to:
+ * - IMAGE -> Pictures/PawDL (MediaStore.Images on API 29+)
+ * - VIDEO / AUDIO / APK / FILE -> Downloads/PawDL/{Videos,Audio,APKs,Files}
+ *   (or flat Downloads/PawDL when subfolder sorting is off)
+ * API 24-28 writes to matching public directories and triggers MediaScannerConnection.
  */
 class MediaExporter(private val context: Context) {
 
@@ -34,6 +39,10 @@ class MediaExporter(private val context: Context) {
         val dir = File(base, "$STAGING_ROOT/$taskId")
         if (!dir.exists()) dir.mkdirs()
         return dir
+    }
+
+    fun getDirectFileStagingFile(taskId: String, desiredName: String): File {
+        return File(getTaskTempDir(taskId), sanitizeFileName(desiredName))
     }
 
     fun cleanupTaskTempDir(taskId: String) {
@@ -61,33 +70,101 @@ class MediaExporter(private val context: Context) {
         sourceFile: File,
         isAudio: Boolean = false,
         splitSubfolders: Boolean = false
+    ): ExportedMedia {
+        val resolvedMime = resolveMimeType(sourceFile.name)
+        val category = when {
+            isAudio || resolvedMime.startsWith("audio/") -> FileCategory.AUDIO
+            resolvedMime.startsWith("image/") -> FileCategory.IMAGE
+            else -> FileCategory.VIDEO
+        }
+        return exportCategorized(
+            sourceFile = sourceFile,
+            category = category,
+            mimeTypeOverride = resolvedMime,
+            sortSubfolders = splitSubfolders
+        )
+    }
+
+    suspend fun exportCategorized(
+        sourceFile: File,
+        category: FileCategory,
+        displayNameOverride: String? = null,
+        mimeTypeOverride: String? = null,
+        sortSubfolders: Boolean = true
     ): ExportedMedia = withContext(Dispatchers.IO) {
         if (!sourceFile.exists() || sourceFile.length() == 0L) {
             throw IOException("Output file missing or empty: ${sourceFile.name}")
         }
-        val cleanName = sanitizeFileName(sourceFile.name)
-        val mimeType = resolveMimeType(cleanName)
-        val subfolder = resolveSubfolder(
-            isAudio = isAudio || mimeType.startsWith("audio/"),
-            splitSubfolders = splitSubfolders
-        )
+        val cleanName = sanitizeFileName(displayNameOverride?.takeIf { it.isNotBlank() } ?: sourceFile.name)
+        val mimeType = mimeTypeOverride?.takeIf { it.isNotBlank() && it != "application/octet-stream" }
+            ?: resolveMimeType(cleanName)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            exportViaMediaStore(sourceFile, cleanName, mimeType, subfolder)
+        if (category == FileCategory.IMAGE) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                exportImageViaMediaStore(sourceFile, cleanName, mimeType)
+            } else {
+                exportViaLegacyDirectory(
+                    sourceFile = sourceFile,
+                    displayName = cleanName,
+                    mimeType = mimeType,
+                    baseDirType = Environment.DIRECTORY_PICTURES,
+                    subfolder = PUBLIC_SUBFOLDER
+                )
+            }
         } else {
-            exportViaLegacyDownloads(sourceFile, cleanName, mimeType, subfolder)
+            val subfolder = if (sortSubfolders) {
+                "$PUBLIC_SUBFOLDER/${category.subfolder}"
+            } else {
+                PUBLIC_SUBFOLDER
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                exportDownloadViaMediaStore(sourceFile, cleanName, mimeType, subfolder)
+            } else {
+                exportViaLegacyDirectory(
+                    sourceFile = sourceFile,
+                    displayName = cleanName,
+                    mimeType = mimeType,
+                    baseDirType = Environment.DIRECTORY_DOWNLOADS,
+                    subfolder = subfolder
+                )
+            }
         }
     }
 
-    private fun resolveSubfolder(isAudio: Boolean, splitSubfolders: Boolean): String {
-        return if (splitSubfolders) {
-            if (isAudio) "$PUBLIC_SUBFOLDER/Audio" else "$PUBLIC_SUBFOLDER/Video"
-        } else {
-            PUBLIC_SUBFOLDER
+    private fun exportImageViaMediaStore(
+        sourceFile: File,
+        displayName: String,
+        mimeType: String
+    ): ExportedMedia {
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+            put(MediaStore.Images.Media.MIME_TYPE, mimeType)
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$PUBLIC_SUBFOLDER")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val itemUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+            ?: throw IOException("MediaStore failed to allocate image entry for $displayName")
+
+        try {
+            resolver.openOutputStream(itemUri)?.use { out ->
+                sourceFile.inputStream().use { input ->
+                    input.copyTo(out, bufferSize = COPY_BUFFER_BYTES)
+                }
+            } ?: throw IOException("Unable to open MediaStore image output stream")
+
+            val publishValues = ContentValues().apply {
+                put(MediaStore.Images.Media.IS_PENDING, 0)
+            }
+            resolver.update(itemUri, publishValues, null, null)
+            return ExportedMedia(uri = itemUri, displayName = displayName, mimeType = mimeType)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(itemUri, null, null) }
+            throw t
         }
     }
 
-    private fun exportViaMediaStore(
+    private fun exportDownloadViaMediaStore(
         sourceFile: File,
         displayName: String,
         mimeType: String,
@@ -123,16 +200,17 @@ class MediaExporter(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun exportViaLegacyDownloads(
+    private fun exportViaLegacyDirectory(
         sourceFile: File,
         displayName: String,
         mimeType: String,
+        baseDirType: String,
         subfolder: String
     ): ExportedMedia {
-        val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
-        val targetDir = File(downloadsDir, subfolder)
+        val baseDir = Environment.getExternalStoragePublicDirectory(baseDirType)
+        val targetDir = File(baseDir, subfolder)
         if (!targetDir.exists() && !targetDir.mkdirs()) {
-            throw IOException("Cannot create Downloads/$subfolder directory")
+            throw IOException("Cannot create $baseDirType/$subfolder directory")
         }
 
         val destFile = resolveUniqueFile(targetDir, displayName)
@@ -181,19 +259,22 @@ class MediaExporter(private val context: Context) {
 
     private fun sanitizeFileName(raw: String): String {
         val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim()
-        return cleaned.ifBlank { "pawdl_${System.currentTimeMillis()}.mp4" }
+        return cleaned.ifBlank { "pawdl_${System.currentTimeMillis()}.bin" }
     }
 
     private fun resolveMimeType(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
             ?: when (ext) {
+                "apk" -> "application/vnd.android.package-archive"
                 "mkv" -> "video/x-matroska"
                 "webm" -> "video/webm"
                 "mp4" -> "video/mp4"
                 "m4a" -> "audio/mp4"
                 "mp3" -> "audio/mpeg"
                 "opus" -> "audio/ogg"
+                "webp" -> "image/webp"
+                "avif" -> "image/avif"
                 else -> "application/octet-stream"
             }
     }

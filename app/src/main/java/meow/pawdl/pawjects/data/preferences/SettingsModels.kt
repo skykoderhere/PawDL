@@ -57,6 +57,17 @@ object FilenameTemplates {
     )
 }
 
+enum class BrowserSearchEngine(val label: String, val searchUrlTemplate: String) {
+    DUCKDUCKGO("DuckDuckGo", "https://duckduckgo.com/?q=%s"),
+    GOOGLE("Google", "https://www.google.com/search?q=%s");
+
+    companion object {
+        fun fromName(raw: String?): BrowserSearchEngine {
+            return entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DUCKDUCKGO
+        }
+    }
+}
+
 data class PawDLSettings(
     val expertMode: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -83,5 +94,17 @@ data class PawDLSettings(
     val clipboardAutoDetect: Boolean = true,
     val customCommandFlags: String = "",
     val autoPlayPastedLinks: Boolean = true,
-    val startPreviewMuted: Boolean = false
+    val startPreviewMuted: Boolean = false,
+    // Direct-file manager, network & browser/adblock preferences
+    val sortFilesIntoSubfolders: Boolean = true,
+    val wifiOnlyDownloads: Boolean = false,
+    val maxParallelDownloads: Int = 2,
+    val speedLimitKbps: Int = 0,
+    val adBlockEnabled: Boolean = true,
+    val mediaDetectorEnabled: Boolean = true,
+    val blockPopups: Boolean = true,
+    val browserSearchEngine: BrowserSearchEngine = BrowserSearchEngine.DUCKDUCKGO,
+    val adBlockAllowlist: Set<String> = emptySet(),
+    val desktopSiteDefault: Boolean = false,
+    val customBlocklistUrl: String = ""
 )
