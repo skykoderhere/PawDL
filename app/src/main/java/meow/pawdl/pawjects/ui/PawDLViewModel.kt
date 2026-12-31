@@ -16,8 +16,13 @@ import kotlinx.coroutines.launch
 import meow.pawdl.pawjects.EngineInitState
 import meow.pawdl.pawjects.PawDLApplication
 import meow.pawdl.pawjects.R
+import meow.pawdl.pawjects.browser.DetectedMediaItem
+import meow.pawdl.pawjects.browser.DetectedMediaKind
 import meow.pawdl.pawjects.data.local.DownloadStatus
 import meow.pawdl.pawjects.data.local.DownloadTaskEntity
+import meow.pawdl.pawjects.data.local.FileCategory
+import meow.pawdl.pawjects.data.local.TaskKind
+import meow.pawdl.pawjects.data.preferences.BrowserSearchEngine
 import meow.pawdl.pawjects.data.preferences.CookieDomain
 import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
 import meow.pawdl.pawjects.data.preferences.JsRuntimeType
@@ -26,8 +31,11 @@ import meow.pawdl.pawjects.data.preferences.ThemeMode
 import meow.pawdl.pawjects.engine.CookieFileStatus
 import meow.pawdl.pawjects.engine.EngineUpdateOutcome
 import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.engine.HttpRangeDownloader
 import meow.pawdl.pawjects.engine.MediaPreviewInfo
 import meow.pawdl.pawjects.engine.ParsedMediaFormat
+import meow.pawdl.pawjects.engine.RouteResult
+import meow.pawdl.pawjects.engine.UrlRouter
 import meow.pawdl.pawjects.service.DownloadService
 import meow.pawdl.pawjects.util.AppReleaseInfo
 import meow.pawdl.pawjects.util.AppUpdateChecker
@@ -45,16 +53,31 @@ sealed interface InfoFetchState {
     data class Error(val message: String, val url: String) : InfoFetchState
 }
 
+sealed interface DirectFilePreviewState {
+    data object Idle : DirectFilePreviewState
+    data object Checking : DirectFilePreviewState
+    data class Ready(val file: RouteResult.DirectFile) : DirectFilePreviewState
+    data class WebPage(val url: String) : DirectFilePreviewState
+}
+
 data class HomeUiState(
     val urlInput: String = "",
     val selectedPreset: FormatPreset = FormatPreset.BEST_VIDEO,
     val selectedCustomFormat: ParsedMediaFormat? = null,
     val detectedClipboardUrl: String? = null,
     val infoState: InfoFetchState = InfoFetchState.Idle,
+    val directFileState: DirectFilePreviewState = DirectFilePreviewState.Idle,
+    val expectedSha256Input: String = "",
     val sharedUrlForSheet: String? = null,
     val shareSheetPreset: FormatPreset = FormatPreset.BEST_VIDEO,
     val shareSheetCustomFormat: ParsedMediaFormat? = null,
     val shareSheetInfoState: InfoFetchState = InfoFetchState.Idle
+)
+
+data class BlocklistUpdateUiState(
+    val isUpdating: Boolean = false,
+    val message: String? = null,
+    val isError: Boolean = false
 )
 
 data class EngineUpdateUiState(
@@ -125,6 +148,14 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     private val _previewPauseSignal = MutableStateFlow(0)
     val previewPauseSignal: StateFlow<Int> = _previewPauseSignal.asStateFlow()
 
+    private val _pendingBrowserUrl = MutableStateFlow<String?>(null)
+    val pendingBrowserUrl: StateFlow<String?> = _pendingBrowserUrl.asStateFlow()
+
+    val adBlockRuleCount: StateFlow<Int> = container.adBlocker.loadedRuleCount
+
+    private val _blocklistUpdateState = MutableStateFlow(BlocklistUpdateUiState())
+    val blocklistUpdateState: StateFlow<BlocklistUpdateUiState> = _blocklistUpdateState.asStateFlow()
+
     private var shareFileJob: Job? = null
     private var activeShareProcessId: String? = null
     private var activeShareTaskId: String? = null
@@ -153,6 +184,22 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     fun showMessage(msg: String) {
         _snackbarMessage.value = msg
+    }
+
+    fun openInBrowser(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isNotEmpty()) {
+            _previewPauseSignal.value = _previewPauseSignal.value + 1
+            _pendingBrowserUrl.value = trimmed
+        }
+    }
+
+    fun consumePendingBrowserUrl() {
+        _pendingBrowserUrl.value = null
+    }
+
+    fun onExpectedSha256Change(value: String) {
+        _homeState.value = _homeState.value.copy(expectedSha256Input = value.trim())
     }
 
     fun refreshClipboardHint() {
@@ -229,7 +276,9 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
         _homeState.value = _homeState.value.copy(
             urlInput = "",
             selectedCustomFormat = null,
-            infoState = InfoFetchState.Idle
+            infoState = InfoFetchState.Idle,
+            directFileState = DirectFilePreviewState.Idle,
+            expectedSha256Input = ""
         )
         if (_shareFileState.value is ShareFileUiState.Error) {
             _shareFileState.value = ShareFileUiState.Idle
@@ -282,6 +331,26 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    fun handleIncomingViewIntent(urlString: String?, mimeType: String?) {
+        val cleaned = urlString?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+            ?: return
+        viewModelScope.launch {
+            val fileName = UrlRouter.resolveFileName(cleaned, null, mimeType.orEmpty())
+            val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: UrlRouter.resolveMimeFromName(fileName)
+            val category = UrlRouter.classifyCategory(resolvedMime, fileName)
+            enqueueDirectFile(
+                url = cleaned,
+                fileName = fileName,
+                mimeType = resolvedMime,
+                totalBytes = -1L,
+                acceptsRanges = false,
+                category = category,
+                headers = emptyMap(),
+                expectedSha256 = null
+            )
+        }
+    }
+
     fun fetchInfo(rawInput: String = _homeState.value.urlInput) {
         viewModelScope.launch {
             val currentSettings = container.settingsRepository.current()
@@ -293,8 +362,31 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
             _homeState.value = _homeState.value.copy(
                 urlInput = cleaned,
                 selectedCustomFormat = null,
-                infoState = InfoFetchState.Loading
+                infoState = InfoFetchState.Loading,
+                directFileState = DirectFilePreviewState.Checking
             )
+
+            // Route URL first so direct files (APK/ZIP/PDF/MP4/JPG/etc.) skip yt-dlp completely.
+            when (val route = container.urlRouter.route(cleaned)) {
+                is RouteResult.DirectFile -> {
+                    _homeState.value = _homeState.value.copy(
+                        infoState = InfoFetchState.Idle,
+                        directFileState = DirectFilePreviewState.Ready(route)
+                    )
+                    return@launch
+                }
+                is RouteResult.WebPage -> {
+                    _homeState.value = _homeState.value.copy(
+                        directFileState = DirectFilePreviewState.WebPage(route.url)
+                    )
+                }
+                is RouteResult.SocialMedia -> {
+                    _homeState.value = _homeState.value.copy(
+                        directFileState = DirectFilePreviewState.Idle
+                    )
+                }
+            }
+
             if (engineInitState.value !is EngineInitState.Ready) {
                 val hint = if (UrlUtils.isInstagramOrPawGramUrl(cleaned)) {
                     "Couldn't start downloader. Send to @PawDownloaderRobot."
@@ -361,12 +453,153 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
     fun startDownloadFromHome() {
         _previewPauseSignal.value = _previewPauseSignal.value + 1
         val state = _homeState.value
+        val directReady = state.directFileState as? DirectFilePreviewState.Ready
+        if (directReady != null) {
+            val file = directReady.file
+            enqueueDirectFile(
+                url = file.url,
+                fileName = file.fileName,
+                mimeType = file.mimeType,
+                totalBytes = file.contentLength,
+                acceptsRanges = file.acceptsRanges,
+                category = file.mediaKind,
+                etag = file.etag,
+                lastModified = file.lastModified,
+                headers = file.headers,
+                expectedSha256 = state.expectedSha256Input.takeIf { it.isNotBlank() }
+            )
+            return
+        }
         enqueueDownload(
             rawUrl = state.urlInput,
             preset = state.selectedPreset,
             customFormat = state.selectedCustomFormat,
             preview = (state.infoState as? InfoFetchState.Loaded)?.info
         )
+    }
+
+    fun enqueueDirectFile(
+        url: String,
+        fileName: String,
+        mimeType: String,
+        totalBytes: Long,
+        acceptsRanges: Boolean,
+        category: FileCategory,
+        etag: String? = null,
+        lastModified: String? = null,
+        headers: Map<String, String> = emptyMap(),
+        expectedSha256: String? = null
+    ) {
+        viewModelScope.launch {
+            val taskId = UUID.randomUUID().toString()
+            val task = DownloadTaskEntity(
+                id = taskId,
+                url = url,
+                title = fileName,
+                platform = category.label,
+                formatLabel = if (totalBytes > 0L) HttpRangeDownloader.formatBytes(totalBytes) else mimeType.substringBefore(';'),
+                formatPresetId = "direct_file",
+                status = DownloadStatus.QUEUED.name,
+                outputMimeType = mimeType,
+                outputFileName = fileName,
+                taskKind = TaskKind.FILE.name,
+                fileCategory = category.name,
+                mimeType = mimeType,
+                totalBytes = totalBytes,
+                etag = etag,
+                lastModified = lastModified,
+                acceptsRanges = acceptsRanges,
+                headersJson = HttpRangeDownloader.serializeHeaders(headers),
+                expectedSha256 = expectedSha256?.trim()?.takeIf { it.isNotBlank() }
+            )
+            container.downloadRepository.enqueue(task)
+            DownloadService.startQueue(app)
+            showMessage("Added ${category.label.lowercase()} to queue")
+        }
+    }
+
+    fun handleBrowserDirectDownload(
+        url: String,
+        contentDisposition: String?,
+        mimeType: String?,
+        contentLength: Long,
+        headers: Map<String, String>
+    ) {
+        val cleanMime = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+        val fileName = UrlRouter.resolveFileName(url, contentDisposition, cleanMime)
+        val finalMime = cleanMime.ifBlank { UrlRouter.resolveMimeFromName(fileName) }
+        val category = UrlRouter.classifyCategory(finalMime, fileName)
+        enqueueDirectFile(
+            url = url,
+            fileName = fileName,
+            mimeType = finalMime,
+            totalBytes = contentLength.takeIf { it > 0L } ?: -1L,
+            acceptsRanges = false,
+            category = category,
+            headers = headers
+        )
+    }
+
+    fun downloadDetectedMedia(item: DetectedMediaItem) {
+        val fileName = UrlRouter.resolveFileName(item.url, null, item.mimeType)
+        val mime = item.mimeType.ifBlank { UrlRouter.resolveMimeFromName(fileName) }
+        val category = when (item.kind) {
+            DetectedMediaKind.VIDEO -> FileCategory.VIDEO
+            DetectedMediaKind.AUDIO -> FileCategory.AUDIO
+            DetectedMediaKind.IMAGE -> FileCategory.IMAGE
+        }
+        enqueueDirectFile(
+            url = item.url,
+            fileName = fileName,
+            mimeType = mime,
+            totalBytes = -1L,
+            acceptsRanges = false,
+            category = category,
+            headers = item.headers
+        )
+    }
+
+    fun downloadDetectedBatch(items: List<DetectedMediaItem>) {
+        if (items.isEmpty()) return
+        viewModelScope.launch {
+            items.forEach { item ->
+                val fileName = UrlRouter.resolveFileName(item.url, null, item.mimeType)
+                val mime = item.mimeType.ifBlank { UrlRouter.resolveMimeFromName(fileName) }
+                val category = when (item.kind) {
+                    DetectedMediaKind.VIDEO -> FileCategory.VIDEO
+                    DetectedMediaKind.AUDIO -> FileCategory.AUDIO
+                    DetectedMediaKind.IMAGE -> FileCategory.IMAGE
+                }
+                val task = DownloadTaskEntity(
+                    id = UUID.randomUUID().toString(),
+                    url = item.url,
+                    title = fileName,
+                    platform = category.label,
+                    formatLabel = item.resolutionLabel ?: category.label,
+                    formatPresetId = "direct_file",
+                    status = DownloadStatus.QUEUED.name,
+                    outputMimeType = mime,
+                    outputFileName = fileName,
+                    taskKind = TaskKind.FILE.name,
+                    fileCategory = category.name,
+                    mimeType = mime,
+                    headersJson = HttpRangeDownloader.serializeHeaders(item.headers)
+                )
+                container.downloadRepository.enqueue(task)
+            }
+            DownloadService.startQueue(app)
+            showMessage("Queued ${items.size} items")
+        }
+    }
+
+    fun sendBrowserPageToHome(url: String) {
+        _homeState.value = _homeState.value.copy(
+            urlInput = url,
+            selectedCustomFormat = null,
+            infoState = InfoFetchState.Idle,
+            directFileState = DirectFilePreviewState.Idle
+        )
+        fetchInfo(url)
     }
 
     /**
@@ -555,6 +788,14 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     fun cancelTask(taskId: String) {
         DownloadService.cancelTask(app, taskId)
+    }
+
+    fun pauseTask(taskId: String) {
+        DownloadService.pauseTask(app, taskId)
+    }
+
+    fun resumeTask(taskId: String) {
+        DownloadService.resumeTask(app, taskId)
     }
 
     fun retryTask(task: DownloadTaskEntity) {
@@ -855,5 +1096,91 @@ class PawDLViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setStartPreviewMuted(enabled: Boolean) {
         viewModelScope.launch { container.settingsRepository.setStartPreviewMuted(enabled) }
+    }
+
+    fun setSortFilesIntoSubfolders(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setSortFilesIntoSubfolders(enabled) }
+    }
+
+    fun setWifiOnlyDownloads(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setWifiOnlyDownloads(enabled) }
+    }
+
+    fun setMaxParallelDownloads(count: Int) {
+        viewModelScope.launch { container.settingsRepository.setMaxParallelDownloads(count) }
+    }
+
+    fun setSpeedLimitKbps(kbps: Int) {
+        viewModelScope.launch { container.settingsRepository.setSpeedLimitKbps(kbps) }
+    }
+
+    fun setAdBlockEnabled(enabled: Boolean) {
+        container.adBlocker.setEnabled(enabled)
+        viewModelScope.launch { container.settingsRepository.setAdBlockEnabled(enabled) }
+    }
+
+    fun setMediaDetectorEnabled(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setMediaDetectorEnabled(enabled) }
+    }
+
+    fun setBlockPopups(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setBlockPopups(enabled) }
+    }
+
+    fun setBrowserSearchEngine(engine: BrowserSearchEngine) {
+        viewModelScope.launch { container.settingsRepository.setBrowserSearchEngine(engine) }
+    }
+
+    fun setHostAllowlisted(host: String, allowlisted: Boolean) {
+        viewModelScope.launch {
+            container.settingsRepository.setHostAllowlisted(host, allowlisted)
+            val updated = container.settingsRepository.current().adBlockAllowlist
+            container.adBlocker.setAllowlist(updated)
+            showMessage(if (allowlisted) "Ad block paused for $host" else "Ad block resumed for $host")
+        }
+    }
+
+    fun clearAdBlockAllowlist() {
+        viewModelScope.launch {
+            container.settingsRepository.clearAdBlockAllowlist()
+            container.adBlocker.setAllowlist(emptySet())
+            showMessage("Cleared allowlisted sites")
+        }
+    }
+
+    fun setDesktopSiteDefault(enabled: Boolean) {
+        viewModelScope.launch { container.settingsRepository.setDesktopSiteDefault(enabled) }
+    }
+
+    fun setCustomBlocklistUrl(url: String) {
+        viewModelScope.launch { container.settingsRepository.setCustomBlocklistUrl(url) }
+    }
+
+    fun updateCustomBlocklist(url: String) {
+        if (_blocklistUpdateState.value.isUpdating) return
+        viewModelScope.launch {
+            container.settingsRepository.setCustomBlocklistUrl(url)
+            _blocklistUpdateState.value = BlocklistUpdateUiState(isUpdating = true, message = "Updating blocklist…")
+            val res = container.adBlocker.updateCustomBlocklistFromUrl(url)
+            _blocklistUpdateState.value = res.fold(
+                onSuccess = { count ->
+                    BlocklistUpdateUiState(isUpdating = false, message = "Loaded $count custom rules")
+                },
+                onFailure = { err ->
+                    BlocklistUpdateUiState(
+                        isUpdating = false,
+                        message = err.message ?: "Blocklist update failed",
+                        isError = true
+                    )
+                }
+            )
+        }
+    }
+
+    fun clearCustomBlocklist() {
+        viewModelScope.launch {
+            container.adBlocker.clearCustomBlocklist()
+            _blocklistUpdateState.value = BlocklistUpdateUiState(message = "Using bundled blocklist")
+        }
     }
 }

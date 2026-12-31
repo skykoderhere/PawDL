@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import meow.pawdl.pawjects.browser.AdBlocker
 import meow.pawdl.pawjects.data.local.PawDLDatabase
 import meow.pawdl.pawjects.data.preferences.SettingsRepository
 import meow.pawdl.pawjects.data.repository.DownloadRepository
@@ -53,6 +54,7 @@ class AppContainer(application: Application) {
         .build()
     val urlRouter: UrlRouter = UrlRouter(httpClient)
     val httpRangeDownloader: HttpRangeDownloader = HttpRangeDownloader(httpClient)
+    val adBlocker: AdBlocker = AdBlocker(application, httpClient)
 }
 
 class PawDLApplication : Application() {
@@ -69,6 +71,7 @@ class PawDLApplication : Application() {
         container = AppContainer(this)
         createNotificationChannels()
         appScope.launch { container.shareCacheManager.cleanupStaleFiles() }
+        appScope.launch { container.adBlocker.initialize() }
         initializeMediaEngine()
     }
 

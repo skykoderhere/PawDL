@@ -74,16 +74,25 @@ import coil.compose.AsyncImage
 import meow.pawdl.pawjects.R
 import meow.pawdl.pawjects.data.local.DownloadStatus
 import meow.pawdl.pawjects.data.local.DownloadTaskEntity
+import meow.pawdl.pawjects.data.local.FileCategory
+import meow.pawdl.pawjects.engine.HttpRangeDownloader
 import meow.pawdl.pawjects.ui.components.BrandMarkHeader
 import meow.pawdl.pawjects.ui.components.PlatformTag
 import meow.pawdl.pawjects.ui.components.SectionHeader
 import meow.pawdl.pawjects.ui.components.StatusPill
 import meow.pawdl.pawjects.ui.components.TonalPanel
+import meow.pawdl.pawjects.ui.theme.PawDLIcons
 import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.ui.theme.StatusSuccess
 import meow.pawdl.pawjects.ui.theme.StatusWarning
 import meow.pawdl.pawjects.util.UrlUtils
+
+private enum class KindFilter(val label: String) {
+    ALL("All"),
+    MEDIA("Media"),
+    FILES("Files")
+}
 
 private enum class StatusFilter(val label: String) {
     ALL("All"),
@@ -98,6 +107,8 @@ fun QueueScreen(
     tasks: List<DownloadTaskEntity>,
     expertMode: Boolean,
     onCancel: (String) -> Unit,
+    onPause: (String) -> Unit = {},
+    onResume: (String) -> Unit = {},
     onRetry: (DownloadTaskEntity) -> Unit,
     onOpen: (DownloadTaskEntity) -> Unit,
     onShare: (DownloadTaskEntity) -> Unit,
@@ -108,19 +119,30 @@ fun QueueScreen(
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
+    var kindFilter by remember { mutableStateOf(KindFilter.ALL) }
     var statusFilter by remember { mutableStateOf(StatusFilter.ALL) }
     var platformFilter by remember { mutableStateOf<String?>(null) }
     var pendingDeleteTask by remember { mutableStateOf<DownloadTaskEntity?>(null) }
     var alsoDeleteFile by remember { mutableStateOf(false) }
 
-    val availablePlatforms = remember(tasks) {
-        tasks.map { it.platform }.distinct().sorted()
+    val kindFilteredTasks = remember(tasks, kindFilter) {
+        when (kindFilter) {
+            KindFilter.ALL -> tasks
+            KindFilter.MEDIA -> tasks.filter { !it.isDirectFile }
+            KindFilter.FILES -> tasks.filter { it.isDirectFile }
+        }
     }
 
-    val activeTasks = remember(tasks) { tasks.filter { it.parsedStatus.isActive } }
-    val filteredHistory = remember(tasks, searchQuery, statusFilter, platformFilter) {
+    val availablePlatforms = remember(kindFilteredTasks) {
+        kindFilteredTasks.map { it.platform }.distinct().sorted()
+    }
+
+    val activeTasks = remember(kindFilteredTasks) {
+        kindFilteredTasks.filter { it.parsedStatus.isActive || it.parsedStatus.isPaused }
+    }
+    val filteredHistory = remember(kindFilteredTasks, searchQuery, statusFilter, platformFilter) {
         val q = searchQuery.trim().lowercase()
-        tasks
+        kindFilteredTasks
             .filter { it.parsedStatus.isTerminal }
             .filter { task ->
                 when (statusFilter) {
@@ -140,7 +162,7 @@ fun QueueScreen(
             }
     }
 
-    val totalHistoryCount = remember(tasks) { tasks.count { it.parsedStatus.isTerminal } }
+    val totalHistoryCount = remember(kindFilteredTasks) { kindFilteredTasks.count { it.parsedStatus.isTerminal } }
 
     pendingDeleteTask?.let { task ->
         AlertDialog(
@@ -257,6 +279,24 @@ fun QueueScreen(
                     }
                 }
             } else {
+                item(key = "kind_filters") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KindFilter.entries.forEach { kf ->
+                            TonalFilterPill(
+                                label = kf.label,
+                                selected = kindFilter == kf,
+                                onClick = { kindFilter = kf },
+                                testTag = "queue_kind_${kf.name.lowercase()}"
+                            )
+                        }
+                    }
+                }
+
                 if (activeTasks.isNotEmpty()) {
                     item(key = "active_header") {
                         SectionHeader(title = "${stringResource(R.string.queue_active_header)} (${activeTasks.size})")
@@ -266,6 +306,8 @@ fun QueueScreen(
                             task = task,
                             expertMode = expertMode,
                             onCancel = { onCancel(task.id) },
+                            onPause = { onPause(task.id) },
+                            onResume = { onResume(task.id) },
                             modifier = Modifier.animateItem(
                                 fadeInSpec = PawDLMotion.effectsDefault(),
                                 placementSpec = PawDLMotion.spatialDefault(),
@@ -554,19 +596,25 @@ private fun ActiveTaskCard(
     task: DownloadTaskEntity,
     expertMode: Boolean,
     onCancel: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isPaused = task.parsedStatus.isPaused
     val targetProgress = (task.progress / 100f).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
         animationSpec = PawDLMotion.spatialDefault(),
         label = "task_progress"
     )
-    val stateLabel = if (task.parsedStatus == DownloadStatus.QUEUED) "Queued" else "Downloading"
-    val stateColor = if (task.parsedStatus == DownloadStatus.QUEUED) {
-        StatusWarning
-    } else {
-        MaterialTheme.colorScheme.primary
+    val stateLabel = when (task.parsedStatus) {
+        DownloadStatus.QUEUED -> "Queued"
+        DownloadStatus.PAUSED -> "Paused"
+        else -> "Downloading"
+    }
+    val stateColor = when (task.parsedStatus) {
+        DownloadStatus.QUEUED, DownloadStatus.PAUSED -> StatusWarning
+        else -> MaterialTheme.colorScheme.primary
     }
 
     TonalPanel(
@@ -594,8 +642,12 @@ private fun ActiveTaskCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPill(text = stateLabel, color = stateColor)
-                        if (expertMode) {
+                        if (task.isDirectFile) {
+                            PlatformTag(label = task.parsedCategory.label)
+                        } else if (expertMode) {
                             PlatformTag(label = task.platform)
+                        }
+                        if (expertMode && !task.isDirectFile) {
                             Text(
                                 text = task.customFormatSelector ?: task.formatLabel,
                                 style = MaterialTheme.typography.labelSmall,
@@ -611,6 +663,31 @@ private fun ActiveTaskCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (task.isDirectFile) {
+                    if (isPaused) {
+                        IconButton(
+                            onClick = onResume,
+                            modifier = Modifier.testTag("resume_task_${task.id}")
+                        ) {
+                            Icon(
+                                imageVector = PawDLIcons.PlayArrow,
+                                contentDescription = "Resume",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    } else {
+                        IconButton(
+                            onClick = onPause,
+                            modifier = Modifier.testTag("pause_task_${task.id}")
+                        ) {
+                            Icon(
+                                imageVector = PawDLIcons.Pause,
+                                contentDescription = "Pause",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
                 }
                 IconButton(
                     onClick = onCancel,
@@ -631,11 +708,11 @@ private fun ActiveTaskCard(
                         .fillMaxWidth()
                         .height(6.dp)
                         .clip(RoundedCornerShape(3.dp)),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (isPaused) StatusWarning else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                     strokeCap = StrokeCap.Round
                 )
-            } else {
+            } else if (!isPaused) {
                 LinearProgressIndicator(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -647,15 +724,23 @@ private fun ActiveTaskCard(
                 )
             }
 
-            val meta = if (expertMode) {
-                buildList {
-                    if (task.progress >= 0) add("${task.progress}%") else add("Preparing…")
+            val meta = buildList {
+                if (isPaused) {
+                    add(task.errorMessage?.takeIf { it.isNotBlank() } ?: "Paused")
+                }
+                if (task.progress >= 0) add("${task.progress}%") else if (!isPaused) add("Preparing…")
+                if (task.isDirectFile && task.bytesDownloaded > 0L) {
+                    val got = HttpRangeDownloader.formatBytes(task.bytesDownloaded)
+                    val total = if (task.totalBytes > 0L) {
+                        " / ${HttpRangeDownloader.formatBytes(task.totalBytes)}"
+                    } else ""
+                    add("$got$total")
+                }
+                if (expertMode && !isPaused) {
                     if (!task.speedText.isNullOrBlank()) add(task.speedText)
                     if (!task.etaText.isNullOrBlank()) add("ETA ${task.etaText}")
-                }.joinToString(" · ")
-            } else {
-                if (task.progress >= 0) "${task.progress}%" else "Preparing…"
-            }
+                }
+            }.joinToString(" · ")
 
             Text(
                 text = meta,
@@ -727,6 +812,11 @@ private fun HistoryTaskCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         StatusPill(text = statusLabel, color = statusColor)
+                        if (task.isSha256Verified == true) {
+                            StatusPill(text = "SHA-256 OK", color = StatusSuccess)
+                        } else if (task.isSha256Verified == false) {
+                            StatusPill(text = "Hash mismatch", color = StatusError)
+                        }
                         if (expertMode) {
                             PlatformTag(label = task.platform)
                             Text(
@@ -749,20 +839,23 @@ private fun HistoryTaskCard(
                         enter = fadeIn(PawDLMotion.effectsDefault()),
                         exit = fadeOut(PawDLMotion.effectsFast())
                     ) {
+                        val displayPath = if (expertMode && !task.outputUri.isNullOrBlank()) {
+                            task.outputUri
+                        } else if (task.parsedCategory == FileCategory.IMAGE) {
+                            "Pictures/PawDL/${task.outputFileName.orEmpty()}"
+                        } else {
+                            "Downloads/PawDL/${task.parsedCategory.subfolder}/${task.outputFileName.orEmpty()}"
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = Icons.Rounded.DownloadDone,
+                                imageVector = if (task.isSha256Verified == true) PawDLIcons.VerifiedUser else Icons.Rounded.DownloadDone,
                                 contentDescription = null,
                                 tint = StatusSuccess,
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (expertMode && !task.outputUri.isNullOrBlank()) {
-                                    task.outputUri
-                                } else {
-                                    "Downloads/PawDL/${task.outputFileName.orEmpty()}"
-                                },
+                                text = displayPath,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,

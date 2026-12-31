@@ -77,9 +77,12 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import meow.pawdl.pawjects.EngineInitState
 import meow.pawdl.pawjects.R
+import meow.pawdl.pawjects.data.local.FileCategory
 import meow.pawdl.pawjects.engine.FormatPreset
+import meow.pawdl.pawjects.engine.HttpRangeDownloader
 import meow.pawdl.pawjects.engine.MediaPreviewInfo
 import meow.pawdl.pawjects.engine.ParsedMediaFormat
+import meow.pawdl.pawjects.ui.DirectFilePreviewState
 import meow.pawdl.pawjects.ui.HomeUiState
 import meow.pawdl.pawjects.ui.InfoFetchState
 import meow.pawdl.pawjects.ui.ShareFileUiState
@@ -95,6 +98,7 @@ import meow.pawdl.pawjects.ui.components.PreviewFallbackBanner
 import meow.pawdl.pawjects.ui.components.SectionHeader
 import meow.pawdl.pawjects.ui.components.StatusPill
 import meow.pawdl.pawjects.ui.components.TonalPanel
+import meow.pawdl.pawjects.ui.theme.PawDLIcons
 import meow.pawdl.pawjects.ui.theme.PawDLMotion
 import meow.pawdl.pawjects.ui.theme.StatusError
 import meow.pawdl.pawjects.ui.theme.StatusSuccess
@@ -125,6 +129,8 @@ fun HomeScreen(
     onCancelShareFile: () -> Unit,
     onSendToBot: (String) -> Unit,
     onShareToTelegram: (String) -> Unit,
+    onOpenInBrowser: (String) -> Unit = {},
+    onExpectedSha256Change: (String) -> Unit = {},
     onRetryEngineInit: () -> Unit,
     onCopyEngineLog: (summary: String, stackTrace: String, abiList: String) -> Unit,
     modifier: Modifier = Modifier
@@ -134,7 +140,10 @@ fun HomeScreen(
     val inputUrl = UrlUtils.extractFirstUrl(state.urlInput)
     val detectedPlatform = inputUrl?.let { UrlUtils.detectPlatform(it) }
     val hasNonBotUrl = inputUrl != null && !UrlUtils.isInstagramOrPawGramUrl(inputUrl)
-    val ctaFormatLabel = if (expertMode) {
+    val directFileReady = state.directFileState as? DirectFilePreviewState.Ready
+    val ctaFormatLabel = if (directFileReady != null) {
+        directFileReady.file.mediaKind.label
+    } else if (expertMode) {
         state.selectedCustomFormat?.displayTitle ?: state.selectedPreset.label
     } else {
         state.selectedPreset.label
@@ -558,6 +567,92 @@ fun HomeScreen(
                 }
             }
 
+            // Direct-file preview card (APK, ZIP, PDF, direct MP4/JPG/etc.)
+            AnimatedVisibility(
+                visible = state.directFileState is DirectFilePreviewState.Ready,
+                enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
+            ) {
+                val file = (state.directFileState as? DirectFilePreviewState.Ready)?.file ?: return@AnimatedVisibility
+                TonalPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when (file.mediaKind) {
+                                        FileCategory.APK -> PawDLIcons.FileApk
+                                        FileCategory.IMAGE -> PawDLIcons.FileImage
+                                        FileCategory.AUDIO -> PawDLIcons.FileAudioTrack
+                                        FileCategory.VIDEO -> PawDLIcons.VideoFile
+                                        FileCategory.FILE -> PawDLIcons.FileGeneric
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = file.fileName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildList {
+                                        add(file.mediaKind.label)
+                                        if (file.contentLength > 0L) add(HttpRangeDownloader.formatBytes(file.contentLength))
+                                        if (expertMode) add(file.mimeType)
+                                    }.joinToString(" · "),
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (expertMode && file.acceptsRanges) {
+                                StatusPill("Resumable", StatusSuccess)
+                            }
+                        }
+
+                        if (expertMode) {
+                            TextField(
+                                value = state.expectedSha256Input,
+                                onValueChange = onExpectedSha256Change,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .testTag("home_sha256_input"),
+                                singleLine = true,
+                                label = { Text("Expected SHA-256 (optional)") },
+                                textStyle = MaterialTheme.typography.bodySmall,
+                                colors = TextFieldDefaults.colors(
+                                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    focusedIndicatorColor = Color.Transparent,
+                                    unfocusedIndicatorColor = Color.Transparent
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
             // Metadata preview & Expert format picker
             AnimatedVisibility(
                 visible = state.infoState is InfoFetchState.Loaded || state.infoState is InfoFetchState.Error,
@@ -628,29 +723,35 @@ fun HomeScreen(
                 }
             }
 
-            // Format section
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionHeader(
-                    title = if (expertMode && state.selectedCustomFormat != null) {
-                        "FORMAT (CUSTOM)"
-                    } else {
-                        "FORMAT"
-                    },
-                    trailing = if (expertMode && state.selectedCustomFormat != null) {
-                        {
-                            TextButton(onClick = { onSelectCustomFormat(null) }) {
-                                Text("Reset", style = MaterialTheme.typography.labelSmall)
+            // Format section (shown for social media links)
+            AnimatedVisibility(
+                visible = directFileReady == null,
+                enter = fadeIn(PawDLMotion.effectsDefault()) + expandVertically(PawDLMotion.spatialDefault()),
+                exit = fadeOut(PawDLMotion.effectsFast()) + shrinkVertically(PawDLMotion.spatialDefault())
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SectionHeader(
+                        title = if (expertMode && state.selectedCustomFormat != null) {
+                            "FORMAT (CUSTOM)"
+                        } else {
+                            "FORMAT"
+                        },
+                        trailing = if (expertMode && state.selectedCustomFormat != null) {
+                            {
+                                TextButton(onClick = { onSelectCustomFormat(null) }) {
+                                    Text("Reset", style = MaterialTheme.typography.labelSmall)
+                                }
                             }
+                        } else {
+                            null
                         }
-                    } else {
-                        null
-                    }
-                )
-                FormatChipRow(
-                    selectedPreset = state.selectedPreset,
-                    onSelect = onSelectPreset,
-                    expertMode = expertMode
-                )
+                    )
+                    FormatChipRow(
+                        selectedPreset = state.selectedPreset,
+                        onSelect = onSelectPreset,
+                        expertMode = expertMode
+                    )
+                }
             }
 
             // Primary Download + Share file (cache-only) row
@@ -761,6 +862,21 @@ fun HomeScreen(
                         deemphasized = hasNonBotUrl
                     )
                     if (inputUrl != null) {
+                        ExpressiveTonalButton(
+                            onClick = { onOpenInBrowser(inputUrl) },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("open_in_browser_button"),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Icon(
+                                imageVector = PawDLIcons.BrowserSelected,
+                                contentDescription = "Open in Browser",
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text("Browser", style = MaterialTheme.typography.labelMedium)
+                        }
                         ExpressiveTonalButton(
                             onClick = { onShareToTelegram(inputUrl) },
                             modifier = Modifier

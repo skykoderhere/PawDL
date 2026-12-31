@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -62,11 +63,13 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import meow.pawdl.pawjects.BuildConfig
 import meow.pawdl.pawjects.EngineInitState
 import meow.pawdl.pawjects.R
+import meow.pawdl.pawjects.data.preferences.BrowserSearchEngine
 import meow.pawdl.pawjects.data.preferences.CookieDomain
 import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
 import meow.pawdl.pawjects.data.preferences.FilenameTemplates
@@ -78,6 +81,7 @@ import meow.pawdl.pawjects.engine.FormatPreset
 import meow.pawdl.pawjects.engine.ParsedMediaFormat
 import meow.pawdl.pawjects.engine.YoutubeDlEngine
 import meow.pawdl.pawjects.ui.AppReleaseCheckUiState
+import meow.pawdl.pawjects.ui.BlocklistUpdateUiState
 import meow.pawdl.pawjects.ui.EngineUpdateUiState
 import meow.pawdl.pawjects.ui.components.ExpressiveButton
 import meow.pawdl.pawjects.ui.components.ExpressiveSegmentedRow
@@ -365,6 +369,7 @@ internal fun DirectorySettingsPage(
     settings: PawDLSettings,
     shareCacheSizeBytes: Long,
     onSplitSubfoldersChange: (Boolean) -> Unit,
+    onSortFilesIntoSubfoldersChange: (Boolean) -> Unit,
     onFilenameTemplateChange: (String) -> Unit,
     onClearShareCache: () -> Unit
 ) {
@@ -379,7 +384,7 @@ internal fun DirectorySettingsPage(
             .padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        GroupedSurfaceItem(index = 0, count = 3) {
+        GroupedSurfaceItem(index = 0, count = 4) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -390,10 +395,10 @@ internal fun DirectorySettingsPage(
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text("Save folder", style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = if (settings.splitAudioVideoSubfolders) {
-                            "Downloads/PawDL/Audio & Video"
-                        } else {
-                            "Downloads/PawDL"
+                        text = when {
+                            settings.sortFilesIntoSubfolders -> "Pictures/PawDL & Downloads/PawDL/…"
+                            settings.splitAudioVideoSubfolders -> "Downloads/PawDL/Audio & Video"
+                            else -> "Downloads/PawDL"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -419,7 +424,17 @@ internal fun DirectorySettingsPage(
             }
         }
 
-        GroupedSurfaceItem(index = 1, count = 3) {
+        GroupedSurfaceItem(index = 1, count = 4) {
+            SettingsSwitchRow(
+                title = "Sort files into category folders",
+                subtitle = "Pictures/PawDL for images; Videos, Audio, APKs & Files in Downloads/PawDL",
+                checked = settings.sortFilesIntoSubfolders,
+                onCheckedChange = onSortFilesIntoSubfoldersChange,
+                testTag = "toggle_sort_files_subfolders"
+            )
+        }
+
+        GroupedSurfaceItem(index = 2, count = 4) {
             SettingsSwitchRow(
                 title = "Sort into Audio & Video folders",
                 subtitle = "Keep audio files in PawDL/Audio and videos in PawDL/Video",
@@ -429,7 +444,7 @@ internal fun DirectorySettingsPage(
             )
         }
 
-        GroupedSurfaceItem(index = 2, count = 3) {
+        GroupedSurfaceItem(index = 3, count = 4) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -679,6 +694,9 @@ internal fun FormatSettingsPage(
 internal fun NetworkSettingsPage(
     settings: PawDLSettings,
     cookieStatuses: Map<CookieDomain, CookieFileStatus>,
+    onWifiOnlyDownloadsChange: (Boolean) -> Unit,
+    onMaxParallelDownloadsChange: (Int) -> Unit,
+    onSpeedLimitKbpsChange: (Int) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
     onStripTrackingChange: (Boolean) -> Unit,
     onAria2cChange: (Boolean) -> Unit,
@@ -691,7 +709,11 @@ internal fun NetworkSettingsPage(
     onClearCookieFile: (CookieDomain) -> Unit
 ) {
     val expert = settings.expertMode
+    val haptics = LocalHapticFeedback.current
     var jsPathDraft by remember(settings.jsRuntimePath) { mutableStateOf(settings.jsRuntimePath) }
+    var customSpeedDraft by remember(settings.speedLimitKbps) {
+        mutableStateOf(if (settings.speedLimitKbps > 0) settings.speedLimitKbps.toString() else "")
+    }
     var pendingCookieDomain by remember { mutableStateOf<CookieDomain?>(null) }
     val cookiePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -703,6 +725,16 @@ internal fun NetworkSettingsPage(
         }
     }
 
+    val speedPresets = remember {
+        listOf(
+            "Unlimited" to 0,
+            "512 KB/s" to 512,
+            "1 MB/s" to 1024,
+            "2 MB/s" to 2048,
+            "5 MB/s" to 5120
+        )
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -710,8 +742,17 @@ internal fun NetworkSettingsPage(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            val baseCount = if (expert) 3 else 2
+            val baseCount = if (expert) 4 else 3
             GroupedSurfaceItem(index = 0, count = baseCount) {
+                SettingsSwitchRow(
+                    title = "Wi-Fi only downloads",
+                    subtitle = "Pause queue on metered mobile data",
+                    checked = settings.wifiOnlyDownloads,
+                    onCheckedChange = onWifiOnlyDownloadsChange,
+                    testTag = "toggle_wifi_only"
+                )
+            }
+            GroupedSurfaceItem(index = 1, count = baseCount) {
                 SettingsSwitchRow(
                     title = "Auto-retry",
                     subtitle = "Retry twice on dropped connections",
@@ -720,7 +761,7 @@ internal fun NetworkSettingsPage(
                     testTag = "toggle_auto_retry"
                 )
             }
-            GroupedSurfaceItem(index = 1, count = baseCount) {
+            GroupedSurfaceItem(index = 2, count = baseCount) {
                 SettingsSwitchRow(
                     title = "Clean link tags",
                     subtitle = if (expert) "Strip igsh, si, utm_*, fbclid" else "Remove tracking tags",
@@ -730,7 +771,7 @@ internal fun NetworkSettingsPage(
                 )
             }
             if (expert) {
-                GroupedSurfaceItem(index = 2, count = baseCount) {
+                GroupedSurfaceItem(index = 3, count = baseCount) {
                     SettingsSwitchRow(
                         title = "aria2c",
                         subtitle = "Multi-connection downloads",
@@ -738,6 +779,130 @@ internal fun NetworkSettingsPage(
                         onCheckedChange = onAria2cChange,
                         testTag = "toggle_aria2c"
                     )
+                }
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SectionHeader(title = "Queue & speed")
+            GroupedSurfaceItem(index = 0, count = 2) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Simultaneous downloads", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = "How many items can run at the same time",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    ExpressiveSegmentedRow(
+                        items = listOf(1, 2, 3, 4),
+                        selectedItem = settings.maxParallelDownloads.coerceIn(1, 4),
+                        labelFor = { it.toString() },
+                        onSelect = onMaxParallelDownloadsChange,
+                        testTagPrefix = "max_parallel"
+                    )
+                }
+            }
+            GroupedSurfaceItem(index = 1, count = 2) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Speed limit", style = MaterialTheme.typography.titleSmall)
+                    Text(
+                        text = if (settings.speedLimitKbps <= 0) {
+                            "No cap on direct file downloads"
+                        } else {
+                            "Capped at ${settings.speedLimitKbps} KB/s for direct files"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        speedPresets.forEach { (label, kbps) ->
+                            val selected = settings.speedLimitKbps == kbps
+                            val bgColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                animationSpec = PawDLMotion.effectsFast(),
+                                label = "speed_bg"
+                            )
+                            val fgColor by animateColorAsState(
+                                targetValue = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                animationSpec = PawDLMotion.effectsFast(),
+                                label = "speed_fg"
+                            )
+                            Surface(
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    customSpeedDraft = if (kbps > 0) kbps.toString() else ""
+                                    onSpeedLimitKbpsChange(kbps)
+                                },
+                                shape = RoundedCornerShape(if (selected) 20.dp else 12.dp),
+                                color = bgColor,
+                                contentColor = fgColor,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("speed_preset_$kbps")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = expert,
+                        enter = expandVertically(PawDLMotion.spatialDefault()) + fadeIn(PawDLMotion.effectsDefault()),
+                        exit = shrinkVertically(PawDLMotion.spatialDefault()) + fadeOut(PawDLMotion.effectsFast())
+                    ) {
+                        TextField(
+                            value = customSpeedDraft,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(7)
+                                customSpeedDraft = digits
+                                onSpeedLimitKbpsChange(digits.toIntOrNull() ?: 0)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .testTag("custom_speed_limit_input"),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            label = { Text("Custom limit (KB/s, 0 = unlimited)") },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -939,6 +1104,256 @@ internal fun NetworkSettingsPage(
                                             }
                                         }
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BrowserSettingsPage(
+    settings: PawDLSettings,
+    adBlockRuleCount: Int,
+    blocklistUpdateState: BlocklistUpdateUiState,
+    onAdBlockEnabledChange: (Boolean) -> Unit,
+    onMediaDetectorEnabledChange: (Boolean) -> Unit,
+    onBlockPopupsChange: (Boolean) -> Unit,
+    onDesktopSiteDefaultChange: (Boolean) -> Unit,
+    onBrowserSearchEngineChange: (BrowserSearchEngine) -> Unit,
+    onRemoveAllowlistedHost: (String) -> Unit,
+    onClearAllowlist: () -> Unit,
+    onCustomBlocklistUrlChange: (String) -> Unit,
+    onUpdateCustomBlocklist: (String) -> Unit,
+    onClearCustomBlocklist: () -> Unit
+) {
+    val expert = settings.expertMode
+    var blocklistUrlDraft by remember(settings.customBlocklistUrl) {
+        mutableStateOf(settings.customBlocklistUrl)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            GroupedSurfaceItem(index = 0, count = 4) {
+                SettingsSwitchRow(
+                    title = "Ad blocker",
+                    subtitle = if (expert && adBlockRuleCount > 0) {
+                        "$adBlockRuleCount blocked hosts active"
+                    } else {
+                        "Block ads, trackers & analytics"
+                    },
+                    checked = settings.adBlockEnabled,
+                    onCheckedChange = onAdBlockEnabledChange,
+                    testTag = "toggle_adblock"
+                )
+            }
+            GroupedSurfaceItem(index = 1, count = 4) {
+                SettingsSwitchRow(
+                    title = "Live media detector",
+                    subtitle = "Find videos, audio & images while browsing",
+                    checked = settings.mediaDetectorEnabled,
+                    onCheckedChange = onMediaDetectorEnabledChange,
+                    testTag = "toggle_media_detector"
+                )
+            }
+            GroupedSurfaceItem(index = 2, count = 4) {
+                SettingsSwitchRow(
+                    title = "Block popups",
+                    subtitle = "Prevent sites from opening new windows",
+                    checked = settings.blockPopups,
+                    onCheckedChange = onBlockPopupsChange,
+                    testTag = "toggle_block_popups"
+                )
+            }
+            GroupedSurfaceItem(index = 3, count = 4) {
+                SettingsSwitchRow(
+                    title = "Desktop site by default",
+                    subtitle = "Request desktop pages in the browser",
+                    checked = settings.desktopSiteDefault,
+                    onCheckedChange = onDesktopSiteDefaultChange,
+                    testTag = "toggle_desktop_site_default"
+                )
+            }
+        }
+
+        GroupedSurfaceItem(index = 0, count = 1) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Search engine", style = MaterialTheme.typography.titleSmall)
+                ExpressiveSegmentedRow(
+                    items = BrowserSearchEngine.entries,
+                    selectedItem = settings.browserSearchEngine,
+                    labelFor = { it.label },
+                    onSelect = onBrowserSearchEngineChange,
+                    testTagPrefix = "search_engine"
+                )
+            }
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SectionHeader(title = "Allowlisted sites")
+            val allowlist = remember(settings.adBlockAllowlist) {
+                settings.adBlockAllowlist.sorted()
+            }
+            GroupedSurfaceItem(index = 0, count = 1) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (allowlist.isEmpty()) {
+                        Text(
+                            text = "No paused sites yet. Tap the shield icon in the browser to pause ad blocking for a site.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        allowlist.forEach { host ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                                    .padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = host,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = { onRemoveAllowlistedHost(host) },
+                                    modifier = Modifier.testTag("remove_allowlist_$host")
+                                ) {
+                                    Icon(
+                                        imageVector = PawDLIcons.Close,
+                                        contentDescription = "Resume ad block for $host",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = onClearAllowlist,
+                                modifier = Modifier.testTag("clear_allowlist_button")
+                            ) {
+                                Text("Clear all")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = expert,
+            enter = expandVertically(PawDLMotion.spatialDefault()) + fadeIn(PawDLMotion.effectsDefault()),
+            exit = shrinkVertically(PawDLMotion.spatialDefault()) + fadeOut(PawDLMotion.effectsFast())
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SectionHeader(title = "Custom blocklist")
+                GroupedSurfaceItem(index = 0, count = 1) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Hosts file URL", style = MaterialTheme.typography.titleSmall)
+                            StatusPill("$adBlockRuleCount rules", MaterialTheme.colorScheme.primary)
+                        }
+                        TextField(
+                            value = blocklistUrlDraft,
+                            onValueChange = {
+                                blocklistUrlDraft = it
+                                onCustomBlocklistUrlChange(it)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .testTag("custom_blocklist_url_input"),
+                            singleLine = true,
+                            label = { Text("HTTPS blocklist URL") },
+                            placeholder = { Text("https://example.com/hosts.txt") },
+                            colors = TextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                focusedIndicatorColor = Color.Transparent,
+                                unfocusedIndicatorColor = Color.Transparent
+                            )
+                        )
+                        if (blocklistUpdateState.message != null) {
+                            Text(
+                                text = blocklistUpdateState.message,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (blocklistUpdateState.isError) {
+                                    StatusError
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    blocklistUrlDraft = ""
+                                    onCustomBlocklistUrlChange("")
+                                    onClearCustomBlocklist()
+                                },
+                                enabled = !blocklistUpdateState.isUpdating,
+                                modifier = Modifier.testTag("reset_blocklist_button")
+                            ) {
+                                Text("Reset")
+                            }
+                            ExpressiveTonalButton(
+                                onClick = { onUpdateCustomBlocklist(blocklistUrlDraft.trim()) },
+                                enabled = !blocklistUpdateState.isUpdating && blocklistUrlDraft.isNotBlank(),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("update_blocklist_button"),
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
+                            ) {
+                                if (blocklistUpdateState.isUpdating) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Text("Update", style = MaterialTheme.typography.labelLarge)
                                 }
                             }
                         }

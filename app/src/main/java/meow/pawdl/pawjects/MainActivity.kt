@@ -81,6 +81,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import meow.pawdl.pawjects.service.DownloadNotifications
 import meow.pawdl.pawjects.ui.PawDLViewModel
 import meow.pawdl.pawjects.ui.components.ShareDownloadSheet
+import meow.pawdl.pawjects.ui.screens.BrowserScreen
 import meow.pawdl.pawjects.ui.screens.HomeScreen
 import meow.pawdl.pawjects.ui.screens.QueueScreen
 import meow.pawdl.pawjects.ui.screens.SettingsScreen
@@ -90,6 +91,7 @@ import meow.pawdl.pawjects.ui.theme.PawDLTheme
 
 object PawDLRoutes {
     const val HOME = "home"
+    const val BROWSER = "browser"
     const val QUEUE = "queue"
     const val SETTINGS = "settings"
 }
@@ -103,6 +105,7 @@ private data class NavTab(
 
 private val NAV_TABS = listOf(
     NavTab(PawDLRoutes.HOME, R.string.nav_home, PawDLIcons.HomeSelected, PawDLIcons.HomeUnselected),
+    NavTab(PawDLRoutes.BROWSER, R.string.nav_browser, PawDLIcons.BrowserSelected, PawDLIcons.BrowserUnselected),
     NavTab(PawDLRoutes.QUEUE, R.string.nav_queue, PawDLIcons.QueueSelected, PawDLIcons.QueueUnselected),
     NavTab(PawDLRoutes.SETTINGS, R.string.nav_settings, PawDLIcons.SettingsSelected, PawDLIcons.SettingsUnselected)
 )
@@ -139,9 +142,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
-            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-            viewModel.handleIncomingSharedText(sharedText)
+        when (intent?.action) {
+            Intent.ACTION_SEND -> {
+                if (intent.type?.startsWith("text/") == true) {
+                    val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    viewModel.handleIncomingSharedText(sharedText)
+                }
+            }
+            Intent.ACTION_VIEW -> {
+                val url = intent.dataString
+                if (url != null && (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true))) {
+                    viewModel.handleIncomingViewIntent(url, intent.type)
+                }
+            }
         }
     }
 }
@@ -160,13 +173,20 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
     val shareCacheSizeBytes by viewModel.shareCacheSizeBytes.collectAsStateWithLifecycle()
     val pendingShareIntent by viewModel.pendingShareIntent.collectAsStateWithLifecycle()
     val previewPauseSignal by viewModel.previewPauseSignal.collectAsStateWithLifecycle()
+    val pendingBrowserUrl by viewModel.pendingBrowserUrl.collectAsStateWithLifecycle()
+    val adBlockRuleCount by viewModel.adBlockRuleCount.collectAsStateWithLifecycle()
+    val blocklistUpdateState by viewModel.blocklistUpdateState.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
+    val adBlocker = remember(context) {
+        (context.applicationContext as PawDLApplication).container.adBlocker
+    }
 
     val activeCount = remember(tasks) { tasks.count { it.parsedStatus.isActive } }
     var currentRoute by rememberSaveable { mutableStateOf(PawDLRoutes.HOME) }
     var isSettingsSubPage by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
-    val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -211,6 +231,12 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
         runCatching { context.startActivity(chooser) }
             .onFailure { viewModel.showMessage("No app available to share this file") }
         viewModel.consumePendingShareIntent()
+    }
+
+    LaunchedEffect(pendingBrowserUrl) {
+        if (pendingBrowserUrl != null) {
+            selectTab(PawDLRoutes.BROWSER)
+        }
     }
 
     LaunchedEffect(currentRoute) {
@@ -328,14 +354,57 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onCancelShareFile = viewModel::cancelShareFile,
                             onSendToBot = viewModel::sendToBot,
                             onShareToTelegram = viewModel::shareToTelegram,
+                            onOpenInBrowser = viewModel::openInBrowser,
+                            onExpectedSha256Change = viewModel::onExpectedSha256Change,
                             onRetryEngineInit = viewModel::retryEngineInit,
                             onCopyEngineLog = viewModel::copyDiagnosticLog
+                        )
+
+                        PawDLRoutes.BROWSER -> BrowserScreen(
+                            adBlocker = adBlocker,
+                            settings = settings,
+                            pendingUrl = pendingBrowserUrl,
+                            onConsumePendingUrl = viewModel::consumePendingBrowserUrl,
+                            onDirectDownload = { url, contentDisposition, mimeType, contentLength, headers ->
+                                ensureNotificationPermissionAndDownload {
+                                    viewModel.handleBrowserDirectDownload(
+                                        url = url,
+                                        contentDisposition = contentDisposition,
+                                        mimeType = mimeType,
+                                        contentLength = contentLength,
+                                        headers = headers
+                                    )
+                                    selectTab(PawDLRoutes.QUEUE)
+                                }
+                            },
+                            onDownloadDetectedMedia = { item ->
+                                ensureNotificationPermissionAndDownload {
+                                    viewModel.downloadDetectedMedia(item)
+                                }
+                            },
+                            onDownloadDetectedBatch = { items ->
+                                ensureNotificationPermissionAndDownload {
+                                    viewModel.downloadDetectedBatch(items)
+                                    selectTab(PawDLRoutes.QUEUE)
+                                }
+                            },
+                            onSendPageToHome = { url ->
+                                viewModel.sendBrowserPageToHome(url)
+                                selectTab(PawDLRoutes.HOME)
+                            },
+                            onToggleSiteAllowlist = viewModel::setHostAllowlisted
                         )
 
                         PawDLRoutes.QUEUE -> QueueScreen(
                             tasks = tasks,
                             expertMode = settings.expertMode,
                             onCancel = viewModel::cancelTask,
+                            onPause = viewModel::pauseTask,
+                            onResume = { taskId ->
+                                ensureNotificationPermissionAndDownload {
+                                    viewModel.resumeTask(taskId)
+                                }
+                            },
                             onRetry = { task ->
                                 ensureNotificationPermissionAndDownload {
                                     viewModel.retryTask(task)
@@ -356,6 +425,8 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             appReleaseState = appReleaseState,
                             cookieStatuses = cookieStatuses,
                             shareCacheSizeBytes = shareCacheSizeBytes,
+                            adBlockRuleCount = adBlockRuleCount,
+                            blocklistUpdateState = blocklistUpdateState,
                             onExpertModeChange = viewModel::setExpertMode,
                             onThemeModeChange = viewModel::setThemeMode,
                             onAmoledChange = viewModel::setAmoledBlack,
@@ -366,14 +437,28 @@ private fun PawDLAppRoot(viewModel: PawDLViewModel) {
                             onRetryEngineInit = viewModel::retryEngineInit,
                             onCopyEngineLog = viewModel::copyDiagnosticLog,
                             onAria2cChange = viewModel::setAria2cEnabled,
+                            onWifiOnlyDownloadsChange = viewModel::setWifiOnlyDownloads,
+                            onMaxParallelDownloadsChange = viewModel::setMaxParallelDownloads,
+                            onSpeedLimitKbpsChange = viewModel::setSpeedLimitKbps,
                             onAutoRetryChange = viewModel::setAutoRetryEnabled,
                             onFilenameTemplateChange = viewModel::setFilenameTemplate,
                             onSplitSubfoldersChange = viewModel::setSplitAudioVideoSubfolders,
+                            onSortFilesIntoSubfoldersChange = viewModel::setSortFilesIntoSubfolders,
                             onClearShareCache = viewModel::clearShareCache,
                             onDefaultPresetChange = viewModel::setDefaultFormatPreset,
                             onEmbedMetadataChange = viewModel::setEmbedMetadataAndThumbnail,
                             onSubtitlesEnabledChange = viewModel::setSubtitlesEnabled,
                             onSubtitleLanguageChange = viewModel::setSubtitleLanguage,
+                            onAdBlockEnabledChange = viewModel::setAdBlockEnabled,
+                            onMediaDetectorEnabledChange = viewModel::setMediaDetectorEnabled,
+                            onBlockPopupsChange = viewModel::setBlockPopups,
+                            onBrowserSearchEngineChange = viewModel::setBrowserSearchEngine,
+                            onRemoveAllowlistedHost = { host -> viewModel.setHostAllowlisted(host, false) },
+                            onClearAllowlist = viewModel::clearAdBlockAllowlist,
+                            onDesktopSiteDefaultChange = viewModel::setDesktopSiteDefault,
+                            onCustomBlocklistUrlChange = viewModel::setCustomBlocklistUrl,
+                            onUpdateCustomBlocklist = viewModel::updateCustomBlocklist,
+                            onClearCustomBlocklist = viewModel::clearCustomBlocklist,
                             onClipboardAutoDetectChange = viewModel::setClipboardAutoDetect,
                             onAutoFetchOnPasteChange = viewModel::setAutoFetchOnPaste,
                             onAutoPlayPastedLinksChange = viewModel::setAutoPlayPastedLinks,

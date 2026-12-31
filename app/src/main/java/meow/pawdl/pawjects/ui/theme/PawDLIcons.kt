@@ -8,8 +8,11 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.rounded.Android
 import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Check
@@ -20,6 +23,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.Cookie
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DesktopWindows
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.ErrorOutline
@@ -29,22 +33,27 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Hd
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Inbox
 import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.InsertDriveFile
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Sd
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SignalCellularAlt
 import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.UploadFile
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.VideoFile
 import androidx.compose.material.icons.rounded.ViewQuilt
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -58,6 +67,8 @@ object PawDLIcons {
     // Navigation
     val HomeSelected: ImageVector = Icons.Rounded.Home
     val HomeUnselected: ImageVector = Icons.Outlined.Home
+    val BrowserSelected: ImageVector = Icons.Rounded.Public
+    val BrowserUnselected: ImageVector = Icons.Outlined.Public
     val QueueSelected: ImageVector = Icons.Rounded.Download
     val QueueUnselected: ImageVector = Icons.Outlined.Download
     val SettingsSelected: ImageVector = Icons.Rounded.Settings
@@ -71,6 +82,7 @@ object PawDLIcons {
     val DirectoryOpen: ImageVector = Icons.Rounded.FolderOpen
     val Format: ImageVector = Icons.Rounded.VideoFile
     val Network: ImageVector = Icons.Rounded.SignalCellularAlt
+    val Browser: ImageVector = Icons.Rounded.Public
     val CustomCommand: ImageVector = Icons.Rounded.Terminal
     val Appearance: ImageVector = Icons.Rounded.Palette
     val Interface: ImageVector = Icons.Rounded.ViewQuilt
@@ -104,6 +116,15 @@ object PawDLIcons {
     val VolumeUp: ImageVector = Icons.AutoMirrored.Rounded.VolumeUp
     val VolumeOff: ImageVector = Icons.AutoMirrored.Rounded.VolumeOff
     val CleaningServices: ImageVector = Icons.Rounded.CleaningServices
+    val Shield: ImageVector = Icons.Rounded.Shield
+    val DesktopWindows: ImageVector = Icons.Rounded.DesktopWindows
+    val VerifiedUser: ImageVector = Icons.Rounded.VerifiedUser
+
+    // File categories
+    val FileApk: ImageVector = Icons.Rounded.Android
+    val FileImage: ImageVector = Icons.Rounded.Image
+    val FileGeneric: ImageVector = Icons.Rounded.InsertDriveFile
+    val FileAudioTrack: ImageVector = Icons.Rounded.Audiotrack
 
     // Format presets
     val AutoAwesome: ImageVector = Icons.Rounded.AutoAwesome

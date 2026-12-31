@@ -64,6 +64,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import meow.pawdl.pawjects.BuildConfig
 import meow.pawdl.pawjects.EngineInitState
+import meow.pawdl.pawjects.data.preferences.BrowserSearchEngine
 import meow.pawdl.pawjects.data.preferences.CookieDomain
 import meow.pawdl.pawjects.data.preferences.EngineUpdateChannel
 import meow.pawdl.pawjects.data.preferences.JsRuntimeType
@@ -73,6 +74,7 @@ import meow.pawdl.pawjects.engine.CookieFileStatus
 import meow.pawdl.pawjects.engine.FormatPreset
 import meow.pawdl.pawjects.engine.YoutubeDlEngine
 import meow.pawdl.pawjects.ui.AppReleaseCheckUiState
+import meow.pawdl.pawjects.ui.BlocklistUpdateUiState
 import meow.pawdl.pawjects.ui.EngineUpdateUiState
 import meow.pawdl.pawjects.ui.theme.PawDLIcons
 import meow.pawdl.pawjects.ui.theme.PawDLMotion
@@ -83,6 +85,7 @@ enum class SettingsPage(val title: String) {
     DIRECTORY("Download directory"),
     FORMAT("Format"),
     NETWORK("Network"),
+    BROWSER("Browser & ad block"),
     CUSTOM_COMMAND("Custom command"),
     APPEARANCE("Look & feel"),
     INTERFACE("Interface & interaction"),
@@ -97,6 +100,8 @@ fun SettingsScreen(
     appReleaseState: AppReleaseCheckUiState,
     cookieStatuses: Map<CookieDomain, CookieFileStatus>,
     shareCacheSizeBytes: Long,
+    adBlockRuleCount: Int,
+    blocklistUpdateState: BlocklistUpdateUiState,
     onExpertModeChange: (Boolean) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onAmoledChange: (Boolean) -> Unit,
@@ -107,14 +112,28 @@ fun SettingsScreen(
     onRetryEngineInit: () -> Unit,
     onCopyEngineLog: (summary: String, stackTrace: String, abiList: String) -> Unit,
     onAria2cChange: (Boolean) -> Unit,
+    onWifiOnlyDownloadsChange: (Boolean) -> Unit,
+    onMaxParallelDownloadsChange: (Int) -> Unit,
+    onSpeedLimitKbpsChange: (Int) -> Unit,
     onAutoRetryChange: (Boolean) -> Unit,
     onFilenameTemplateChange: (String) -> Unit,
     onSplitSubfoldersChange: (Boolean) -> Unit,
+    onSortFilesIntoSubfoldersChange: (Boolean) -> Unit,
     onClearShareCache: () -> Unit,
     onDefaultPresetChange: (FormatPreset) -> Unit,
     onEmbedMetadataChange: (Boolean) -> Unit,
     onSubtitlesEnabledChange: (Boolean) -> Unit,
     onSubtitleLanguageChange: (String) -> Unit,
+    onAdBlockEnabledChange: (Boolean) -> Unit,
+    onMediaDetectorEnabledChange: (Boolean) -> Unit,
+    onBlockPopupsChange: (Boolean) -> Unit,
+    onBrowserSearchEngineChange: (BrowserSearchEngine) -> Unit,
+    onRemoveAllowlistedHost: (String) -> Unit,
+    onClearAllowlist: () -> Unit,
+    onDesktopSiteDefaultChange: (Boolean) -> Unit,
+    onCustomBlocklistUrlChange: (String) -> Unit,
+    onUpdateCustomBlocklist: (String) -> Unit,
+    onClearCustomBlocklist: () -> Unit,
     onClipboardAutoDetectChange: (Boolean) -> Unit,
     onAutoFetchOnPasteChange: (Boolean) -> Unit,
     onAutoPlayPastedLinksChange: (Boolean) -> Unit,
@@ -233,6 +252,7 @@ fun SettingsScreen(
                             settings = settings,
                             shareCacheSizeBytes = shareCacheSizeBytes,
                             onSplitSubfoldersChange = onSplitSubfoldersChange,
+                            onSortFilesIntoSubfoldersChange = onSortFilesIntoSubfoldersChange,
                             onFilenameTemplateChange = onFilenameTemplateChange,
                             onClearShareCache = onClearShareCache
                         )
@@ -246,6 +266,9 @@ fun SettingsScreen(
                         SettingsPage.NETWORK -> NetworkSettingsPage(
                             settings = settings,
                             cookieStatuses = cookieStatuses,
+                            onWifiOnlyDownloadsChange = onWifiOnlyDownloadsChange,
+                            onMaxParallelDownloadsChange = onMaxParallelDownloadsChange,
+                            onSpeedLimitKbpsChange = onSpeedLimitKbpsChange,
                             onAutoRetryChange = onAutoRetryChange,
                             onStripTrackingChange = onStripTrackingChange,
                             onAria2cChange = onAria2cChange,
@@ -256,6 +279,21 @@ fun SettingsScreen(
                             onCookieDomainToggle = onCookieDomainToggle,
                             onImportCookieFile = onImportCookieFile,
                             onClearCookieFile = onClearCookieFile
+                        )
+                        SettingsPage.BROWSER -> BrowserSettingsPage(
+                            settings = settings,
+                            adBlockRuleCount = adBlockRuleCount,
+                            blocklistUpdateState = blocklistUpdateState,
+                            onAdBlockEnabledChange = onAdBlockEnabledChange,
+                            onMediaDetectorEnabledChange = onMediaDetectorEnabledChange,
+                            onBlockPopupsChange = onBlockPopupsChange,
+                            onDesktopSiteDefaultChange = onDesktopSiteDefaultChange,
+                            onBrowserSearchEngineChange = onBrowserSearchEngineChange,
+                            onRemoveAllowlistedHost = onRemoveAllowlistedHost,
+                            onClearAllowlist = onClearAllowlist,
+                            onCustomBlocklistUrlChange = onCustomBlocklistUrlChange,
+                            onUpdateCustomBlocklist = onUpdateCustomBlocklist,
+                            onClearCustomBlocklist = onClearCustomBlocklist
                         )
                         SettingsPage.CUSTOM_COMMAND -> CustomCommandSettingsPage(
                             settings = settings,
@@ -311,16 +349,22 @@ private fun SettingsHubContent(
     }
     val appearanceSummary = "$modeSummary · $colorSummary"
 
-    val directorySummary = if (settings.splitAudioVideoSubfolders) {
-        "Downloads/PawDL · Audio & Video"
-    } else {
-        "Downloads/PawDL · File name"
+    val directorySummary = when {
+        settings.sortFilesIntoSubfolders -> "Pictures & Downloads/PawDL"
+        settings.splitAudioVideoSubfolders -> "Downloads/PawDL · Audio & Video"
+        else -> "Downloads/PawDL · File name"
     }
 
     val networkSummary = if (expert) {
-        "Retries, aria2c, cookies"
+        "Queue, Wi-Fi, aria2c, cookies"
     } else {
-        "Retries, link cleanup"
+        "Wi-Fi only, queue, retries"
+    }
+
+    val browserSummary = buildString {
+        append(if (settings.adBlockEnabled) "Ad block on" else "Ad block off")
+        append(" · ")
+        append(settings.browserSearchEngine.label)
     }
 
     val customFlagCount = remember(settings.customCommandFlags) {
@@ -433,6 +477,14 @@ private fun SettingsHubContent(
             subtitle = networkSummary,
             testTag = "settings_cat_network",
             onClick = { onSelectPage(SettingsPage.NETWORK) }
+        )
+
+        SettingsCategoryRow(
+            icon = PawDLIcons.Browser,
+            title = "Browser & ad block",
+            subtitle = browserSummary,
+            testTag = "settings_cat_browser",
+            onClick = { onSelectPage(SettingsPage.BROWSER) }
         )
 
         AnimatedVisibility(
